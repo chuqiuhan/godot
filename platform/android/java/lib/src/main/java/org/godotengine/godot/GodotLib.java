@@ -163,6 +163,12 @@ public class GodotLib {
 	 */
 	public static native void dispatchTouchEventForWindow(int windowId, int event, int pointer, int pointerCount, float[] positions, boolean doubleTap, boolean longPress);
 
+	/** Render service: mouse event routed to a specific native window. */
+	public static native void dispatchMouseEventForWindow(int windowId, int event, int buttonMask, float x, float y, float deltaX, float deltaY, boolean doubleClick, boolean sourceMouseRelative, float pressure, float tiltX, float tiltY, boolean emulated);
+
+	/** Render service: key event routed to a specific native window. */
+	public static native void dispatchKeyEventForWindow(int windowId, int physicalKeycode, int unicode, int keyLabel, boolean pressed, boolean echo);
+
 	/**
 	 * Dispatch mouse events
 	 */

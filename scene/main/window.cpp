@@ -39,6 +39,7 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/3d/camera_3d.h"
 #include "scene/gui/control.h"
 #include "scene/main/scene_tree.h"
 #include "scene/theme/theme_db.h"
@@ -1549,6 +1550,18 @@ void Window::set_render_interval(int p_interval) {
 
 int Window::get_render_interval() const {
 	return render_interval;
+}
+
+Vector2 Window::world_to_screen(const Vector3 &p_world) const {
+	Camera3D *camera = get_camera_3d();
+	ERR_FAIL_NULL_V(camera, Vector2());
+	return camera->unproject_position(p_world);
+}
+
+Vector3 Window::screen_to_world(const Vector2 &p_screen, real_t p_depth) const {
+	Camera3D *camera = get_camera_3d();
+	ERR_FAIL_NULL_V(camera, Vector3());
+	return camera->project_position(p_screen, p_depth);
 }
 
 Viewport *Window::get_embedder() const {
@@ -3600,6 +3613,8 @@ void Window::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("bind_to_client", "client_id"), &Window::bind_to_client);
 	ClassDB::bind_method(D_METHOD("set_render_interval", "interval"), &Window::set_render_interval);
 	ClassDB::bind_method(D_METHOD("get_render_interval"), &Window::get_render_interval);
+	ClassDB::bind_method(D_METHOD("world_to_screen", "world_position"), &Window::world_to_screen);
+	ClassDB::bind_method(D_METHOD("screen_to_world", "screen_position", "depth"), &Window::screen_to_world, DEFVAL(1.0));
 
 	ClassDB::bind_method(D_METHOD("set_content_scale_size", "size"), &Window::set_content_scale_size);
 	ClassDB::bind_method(D_METHOD("get_content_scale_size"), &Window::get_content_scale_size);

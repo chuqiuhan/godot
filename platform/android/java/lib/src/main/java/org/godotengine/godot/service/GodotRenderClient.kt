@@ -208,4 +208,42 @@ class GodotRenderClient(private val context: Context, private val serviceCompone
 			data.putParcelable(GodotService.KEY_MOTION_EVENT, event)
 		}
 	}
+
+	fun sendMouse(
+		clientId: Int,
+		action: Int,
+		buttons: Int,
+		x: Float,
+		y: Float,
+		deltaX: Float,
+		deltaY: Float,
+	) {
+		send(GodotService.MSG_SEND_MOUSE) { data ->
+			data.putInt(GodotService.KEY_CLIENT_ID, clientId)
+			data.putInt(GodotService.KEY_MOUSE_ACTION, action)
+			data.putInt(GodotService.KEY_MOUSE_BUTTONS, buttons)
+			data.putFloat(GodotService.KEY_MOUSE_X, x)
+			data.putFloat(GodotService.KEY_MOUSE_Y, y)
+			data.putFloat(GodotService.KEY_MOUSE_DX, deltaX)
+			data.putFloat(GodotService.KEY_MOUSE_DY, deltaY)
+		}
+	}
+
+	fun sendKey(
+		clientId: Int,
+		keycode: Int,
+		unicode: Int,
+		keyLabel: Int,
+		pressed: Boolean,
+		echo: Boolean,
+	) {
+		send(GodotService.MSG_SEND_KEY) { data ->
+			data.putInt(GodotService.KEY_CLIENT_ID, clientId)
+			data.putInt(GodotService.KEY_KEYCODE, keycode)
+			data.putInt(GodotService.KEY_UNICODE, unicode)
+			data.putInt(GodotService.KEY_KEY_LABEL, keyLabel)
+			data.putBoolean(GodotService.KEY_KEY_PRESSED, pressed)
+			data.putBoolean(GodotService.KEY_KEY_ECHO, echo)
+		}
+	}
 }

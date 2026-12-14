@@ -94,6 +94,17 @@ open class GodotService : Service() {
 		const val KEY_SURFACE = "surface"
 		const val KEY_VIEW_STATUS = "viewStatus"
 		const val KEY_MOTION_EVENT = "motionEvent"
+		const val KEY_MOUSE_ACTION = "mouseAction"
+		const val KEY_MOUSE_BUTTONS = "mouseButtons"
+		const val KEY_MOUSE_X = "mouseX"
+		const val KEY_MOUSE_Y = "mouseY"
+		const val KEY_MOUSE_DX = "mouseDX"
+		const val KEY_MOUSE_DY = "mouseDY"
+		const val KEY_KEYCODE = "keycode"
+		const val KEY_UNICODE = "unicode"
+		const val KEY_KEY_LABEL = "keyLabel"
+		const val KEY_KEY_PRESSED = "keyPressed"
+		const val KEY_KEY_ECHO = "keyEcho"
 
 		// Set of commands from the client to the service
 		const val MSG_INIT_ENGINE = 0
@@ -105,9 +116,11 @@ open class GodotService : Service() {
 		const val MSG_RESIZE_VIEW_SURFACE = MSG_ATTACH_VIEW_SURFACE + 1
 		const val MSG_DETACH_VIEW_SURFACE = MSG_RESIZE_VIEW_SURFACE + 1
 		const val MSG_SEND_TOUCH = MSG_DETACH_VIEW_SURFACE + 1
+		const val MSG_SEND_MOUSE = MSG_SEND_TOUCH + 1
+		const val MSG_SEND_KEY = MSG_SEND_MOUSE + 1
 
 		@RequiresApi(Build.VERSION_CODES.R)
-		const val MSG_WRAP_ENGINE_WITH_SCVH = MSG_SEND_TOUCH + 1
+		const val MSG_WRAP_ENGINE_WITH_SCVH = MSG_SEND_KEY + 1
 
 		// Set of commands from the service to the client
 		const val MSG_ENGINE_ERROR = 100
@@ -143,7 +156,10 @@ open class GodotService : Service() {
 	/**
 	 * Used to subscribe to engine's updates.
 	 */
-	private class RemoteListener(val handlerRef: WeakReference<IncomingHandler>, val replyTo: Messenger) {
+	private class RemoteListener(val replyTo: Messenger) {
+		/** SCVH host owned by this client connection (API 30+). */
+		var viewHost: SurfaceControlViewHost? = null
+
 		fun onEngineError(error: EngineError, extras: Bundle? = null) {
 			try {
 				replyTo.send(Message.obtain().apply {
@@ -172,11 +188,10 @@ open class GodotService : Service() {
 			}
 
 			if (status == EngineStatus.DESTROYED) {
-				val handler = handlerRef.get() ?: return
-				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && handler.viewHost != null) {
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && viewHost != null) {
 					Log.d(TAG, "Releasing SurfaceControlViewHost")
-					handler.viewHost?.release()
-					handler.viewHost = null
+					viewHost?.release()
+					viewHost = null
 				}
 			}
 		}
@@ -208,8 +223,6 @@ open class GodotService : Service() {
 	 */
 	private class IncomingHandler(private val serviceRef: WeakReference<GodotService>) : Handler() {
 
-		var viewHost: SurfaceControlViewHost? = null
-
 		override fun handleMessage(msg: Message) {
 			val service = serviceRef.get() ?: return
 
@@ -222,28 +235,19 @@ open class GodotService : Service() {
 			}
 
 			try {
-				val serviceListener = service.listener
-				if (serviceListener == null) {
-					service.listener = RemoteListener(WeakReference(this), msg.replyTo)
-				} else if (serviceListener.replyTo != msg.replyTo) {
-					Log.e(TAG, "Engine is already bound to another client")
-					msg.replyTo.send(Message.obtain().apply {
-						what = MSG_ENGINE_ERROR
-						data.putString(KEY_ENGINE_ERROR, EngineError.ALREADY_BOUND.name)
-					})
-					return
-				}
+				val connectionListener = service.getOrCreateListener(msg.replyTo)
 
 				when (msg.what) {
-					MSG_INIT_ENGINE -> service.initEngine(msg.data.getStringArray(KEY_COMMAND_LINE_PARAMETERS))
+					MSG_INIT_ENGINE -> service.initEngine(connectionListener, msg.data.getStringArray(KEY_COMMAND_LINE_PARAMETERS))
 
-					MSG_START_ENGINE -> service.startEngine()
+					MSG_START_ENGINE -> service.startEngine(connectionListener)
 
 					MSG_STOP_ENGINE -> service.stopEngine()
 
 					MSG_DESTROY_ENGINE -> service.destroyEngine()
 
 					MSG_CREATE_VIEW -> service.createView(
+						connectionListener,
 						msg.data.getInt(KEY_CLIENT_ID),
 						msg.data.getInt(KEY_WIDTH),
 						msg.data.getInt(KEY_HEIGHT),
@@ -257,6 +261,7 @@ open class GodotService : Service() {
 							msg.data.getParcelable(KEY_SURFACE)
 						}
 						service.attachViewSurface(
+							connectionListener,
 							msg.data.getInt(KEY_CLIENT_ID),
 							surface,
 							msg.data.getInt(KEY_WIDTH),
@@ -265,12 +270,16 @@ open class GodotService : Service() {
 					}
 
 					MSG_RESIZE_VIEW_SURFACE -> service.resizeViewSurface(
+						connectionListener,
 						msg.data.getInt(KEY_CLIENT_ID),
 						msg.data.getInt(KEY_WIDTH),
 						msg.data.getInt(KEY_HEIGHT),
 					)
 
-					MSG_DETACH_VIEW_SURFACE -> service.detachViewSurface(msg.data.getInt(KEY_CLIENT_ID))
+					MSG_DETACH_VIEW_SURFACE -> service.detachViewSurface(
+						connectionListener,
+						msg.data.getInt(KEY_CLIENT_ID),
+					)
 
 					MSG_SEND_TOUCH -> {
 						val event = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -280,22 +289,42 @@ open class GodotService : Service() {
 							msg.data.getParcelable(KEY_MOTION_EVENT)
 						}
 						service.sendTouch(
+							connectionListener,
 							msg.data.getInt(KEY_CLIENT_ID),
 							event,
 						)
 					}
 
+					MSG_SEND_MOUSE -> service.sendMouse(
+						msg.data.getInt(KEY_CLIENT_ID),
+						msg.data.getInt(KEY_MOUSE_ACTION),
+						msg.data.getInt(KEY_MOUSE_BUTTONS),
+						msg.data.getFloat(KEY_MOUSE_X),
+						msg.data.getFloat(KEY_MOUSE_Y),
+						msg.data.getFloat(KEY_MOUSE_DX),
+						msg.data.getFloat(KEY_MOUSE_DY),
+					)
+
+					MSG_SEND_KEY -> service.sendKey(
+						msg.data.getInt(KEY_CLIENT_ID),
+						msg.data.getInt(KEY_KEYCODE),
+						msg.data.getInt(KEY_UNICODE),
+						msg.data.getInt(KEY_KEY_LABEL),
+						msg.data.getBoolean(KEY_KEY_PRESSED),
+						msg.data.getBoolean(KEY_KEY_ECHO),
+					)
+
 					MSG_WRAP_ENGINE_WITH_SCVH -> {
 						if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
 							Log.e(TAG, "SDK version is less than the minimum required (${Build.VERSION_CODES.R})")
-							service.listener?.onEngineError(EngineError.SCVH_CREATION_FAILED)
+							connectionListener.onEngineError(EngineError.SCVH_CREATION_FAILED)
 							return
 						}
 
-						var currentViewHost = viewHost
+						var currentViewHost = connectionListener.viewHost
 						if (currentViewHost != null) {
 							Log.i(TAG, "Attached Godot engine to SurfaceControlViewHost")
-							service.listener?.onEngineStatusUpdate(
+							connectionListener.onEngineStatusUpdate(
 								EngineStatus.SCVH_CREATED,
 								bundleOf(KEY_SURFACE_PACKAGE to currentViewHost.surfacePackage)
 							)
@@ -305,7 +334,7 @@ open class GodotService : Service() {
 						val msgData = msg.data
 						if (msgData.isEmpty) {
 							Log.e(TAG, "Invalid message data from binding client.. Aborting")
-							service.listener?.onEngineError(EngineError.SCVH_CREATION_FAILED)
+							connectionListener.onEngineError(EngineError.SCVH_CREATION_FAILED)
 							return
 						}
 
@@ -326,12 +355,12 @@ open class GodotService : Service() {
 							setView(hostView, width, height)
 
 							Log.i(TAG, "Attached Godot engine to SurfaceControlViewHost")
-							service.listener?.onEngineStatusUpdate(
+							connectionListener.onEngineStatusUpdate(
 								EngineStatus.SCVH_CREATED,
 								bundleOf(KEY_SURFACE_PACKAGE to surfacePackage)
 							)
 						}
-						viewHost = currentViewHost
+						connectionListener.viewHost = currentViewHost
 					}
 
 					else -> super.handleMessage(msg)
@@ -365,7 +394,7 @@ open class GodotService : Service() {
 		override fun onGodotRestartRequested(instance: Godot) {
 			if (instance === godot) {
 				Log.d(TAG, "Restarting Godot service")
-				listener?.onEngineRestartRequested()
+				broadcastRestartRequested()
 			}
 		}
 	}
@@ -376,13 +405,59 @@ open class GodotService : Service() {
 	private val godotHost = GodotServiceHost()
 
 	private val godot: Godot by lazy { Godot.getInstance(applicationContext) }
-	private var listener: RemoteListener? = null
+	private val listeners = HashMap<IBinder, RemoteListener>()
+
+	private fun getOrCreateListener(replyTo: Messenger): RemoteListener {
+		val key = replyTo.binder
+		val existing = listeners[key]
+		if (existing != null) {
+			return existing
+		}
+		val listener = RemoteListener(replyTo)
+		listeners[key] = listener
+		try {
+			replyTo.binder.linkToDeath({
+				handler.post { removeClient(key) }
+			}, 0)
+		} catch (e: RemoteException) {
+			Log.w(TAG, "Unable to link client death", e)
+		}
+		return listener
+	}
+
+	private fun removeClient(key: IBinder) {
+		val listener = listeners.remove(key) ?: return
+		val owned = views.filterValues { it.owner === listener }
+		for ((clientId, state) in owned) {
+			val windowId = state.windowId
+			state.windowId = -1
+			state.surface = null
+			if (windowId >= 0) {
+				godot.runOnRenderThread { GodotLib.detachSurface(windowId) }
+			}
+			views.remove(clientId)
+			Log.i(TAG, "Client died; detached clientId=$clientId windowId=$windowId")
+		}
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			listener.viewHost?.release()
+			listener.viewHost = null
+		}
+	}
+
+	private fun broadcastEngineStatus(status: EngineStatus) {
+		listeners.values.toList().forEach { it.onEngineStatusUpdate(status) }
+	}
+
+	private fun broadcastRestartRequested() {
+		listeners.values.toList().forEach { it.onEngineRestartRequested() }
+	}
 
 	// Render-service view states, keyed by logical client id (multiple surfaces per client).
 	private data class ViewState(
 		val clientId: Int,
 		var windowId: Int = -1,
 		var surface: Surface? = null,
+		var owner: RemoteListener? = null,
 	)
 
 	private val views = HashMap<Int, ViewState>()
@@ -490,11 +565,13 @@ open class GodotService : Service() {
 	override fun onBind(intent: Intent?): IBinder? = messenger.binder
 
 	override fun onUnbind(intent: Intent?): Boolean {
-		stopEngine()
+		if (listeners.isEmpty()) {
+			stopEngine()
+		}
 		return false
 	}
 
-	private fun initEngine(args: Array<String>?): Boolean {
+	private fun initEngine(listener: RemoteListener, args: Array<String>?): Boolean {
 		if (!godot.isNativeInitialized()) {
 			if (!args.isNullOrEmpty()) {
 				updateCommandLineParams(args.asList())
@@ -506,11 +583,11 @@ open class GodotService : Service() {
 			}
 			Log.i(TAG, "Engine initialization complete!")
 		}
-		listener?.onEngineStatusUpdate(EngineStatus.INITIALIZED)
+		listener.onEngineStatusUpdate(EngineStatus.INITIALIZED)
 		return true
 	}
 
-	private fun startEngine() {
+	private fun startEngine(listener: RemoteListener) {
 		if (!godot.isNativeInitialized()) {
 			Log.e(TAG, "Attempting to start uninitialized Godot engine instance")
 			return
@@ -518,7 +595,7 @@ open class GodotService : Service() {
 
 		// The headless loop already started/resumed the engine during initialization.
 		Log.d(TAG, "Starting Godot engine (surface-less loop already running)")
-		listener?.onEngineStatusUpdate(EngineStatus.STARTED)
+		listener.onEngineStatusUpdate(EngineStatus.STARTED)
 	}
 
 	private fun stopEngine() {
@@ -531,7 +608,7 @@ open class GodotService : Service() {
 		godot.onPause(godotHost)
 		godot.onStop(godotHost)
 
-		listener?.onEngineStatusUpdate(EngineStatus.STOPPED)
+		broadcastEngineStatus(EngineStatus.STOPPED)
 	}
 
 	private fun destroyEngine() {
@@ -541,9 +618,9 @@ open class GodotService : Service() {
 
 		godot.onDestroy(godotHost)
 
-		listener?.onEngineStatusUpdate(EngineStatus.DESTROYED)
+		broadcastEngineStatus(EngineStatus.DESTROYED)
 		views.clear()
-		listener = null
+		listeners.clear()
 		forceQuitService()
 	}
 
@@ -576,30 +653,31 @@ open class GodotService : Service() {
 		return surfaceView
 	}
 
-	private fun createView(clientId: Int, width: Int, height: Int) {
-		views[clientId] = ViewState(clientId)
+	private fun createView(listener: RemoteListener, clientId: Int, width: Int, height: Int) {
+		views[clientId] = ViewState(clientId, owner = listener)
 		Log.i(TAG, "createView clientId=$clientId size=${width}x$height")
-		listener?.onViewStatus(ViewStatus.CREATED, clientId, -1)
+		listener.onViewStatus(ViewStatus.CREATED, clientId, -1)
 	}
 
-	private fun attachViewSurface(clientId: Int, surface: Surface?, width: Int, height: Int) {
+	private fun attachViewSurface(listener: RemoteListener, clientId: Int, surface: Surface?, width: Int, height: Int) {
 		if (surface == null || !surface.isValid) {
 			Log.e(TAG, "attachViewSurface: invalid surface for clientId=$clientId")
-			listener?.onViewStatus(ViewStatus.ERROR, clientId, -1)
+			listener.onViewStatus(ViewStatus.ERROR, clientId, -1)
 			return
 		}
 		val state = views.getOrPut(clientId) { ViewState(clientId) }
+		state.owner = listener
 		state.surface = surface
 		state.windowId = -1
-		attachWhenBound(clientId, width, height, 0)
+		attachWhenBound(listener, clientId, width, height, 0)
 	}
 
-	private fun attachWhenBound(clientId: Int, width: Int, height: Int, attempt: Int) {
+	private fun attachWhenBound(listener: RemoteListener, clientId: Int, width: Int, height: Int, attempt: Int) {
 		val state = views[clientId] ?: return
 		val surface = state.surface ?: return
 		if (!surface.isValid) {
 			Log.w(TAG, "View surface became invalid while waiting for binding (clientId=$clientId)")
-			listener?.onViewStatus(ViewStatus.ERROR, clientId, -1)
+			listener.onViewStatus(ViewStatus.ERROR, clientId, -1)
 			return
 		}
 		// Safe to call from the service main thread: the mapping is mutex-protected.
@@ -610,20 +688,20 @@ open class GodotService : Service() {
 				val ok = GodotLib.attachSurface(surface, windowId, width, height)
 				Log.i(TAG, "attachSurface clientId=$clientId windowId=$windowId ok=$ok")
 				handler.post {
-					listener?.onViewStatus(if (ok) ViewStatus.ATTACHED else ViewStatus.ERROR, clientId, windowId)
+					listener.onViewStatus(if (ok) ViewStatus.ATTACHED else ViewStatus.ERROR, clientId, windowId)
 				}
 			}
 			return
 		}
 		if (attempt >= 50) {
 			Log.e(TAG, "View window was never bound for clientId=$clientId (is the project calling Window.bind_to_client?)")
-			listener?.onViewStatus(ViewStatus.NOT_BOUND, clientId, -1)
+			listener.onViewStatus(ViewStatus.NOT_BOUND, clientId, -1)
 			return
 		}
-		handler.postDelayed({ attachWhenBound(clientId, width, height, attempt + 1) }, 100)
+		handler.postDelayed({ attachWhenBound(listener, clientId, width, height, attempt + 1) }, 100)
 	}
 
-	private fun resizeViewSurface(clientId: Int, width: Int, height: Int) {
+	private fun resizeViewSurface(listener: RemoteListener, clientId: Int, width: Int, height: Int) {
 		val state = views[clientId]
 		if (state == null || state.windowId < 0) {
 			Log.w(TAG, "resizeViewSurface: view not attached yet (clientId=$clientId)")
@@ -631,10 +709,10 @@ open class GodotService : Service() {
 		}
 		val windowId = state.windowId
 		godot.runOnRenderThread { GodotLib.resizeSurface(windowId, width, height) }
-		listener?.onViewStatus(ViewStatus.RESIZED, clientId, windowId)
+		listener.onViewStatus(ViewStatus.RESIZED, clientId, windowId)
 	}
 
-	private fun detachViewSurface(clientId: Int) {
+	private fun detachViewSurface(listener: RemoteListener, clientId: Int) {
 		val state = views[clientId]
 		val windowId = state?.windowId ?: -1
 		state?.windowId = -1
@@ -642,10 +720,10 @@ open class GodotService : Service() {
 		if (windowId >= 0) {
 			godot.runOnRenderThread { GodotLib.detachSurface(windowId) }
 		}
-		listener?.onViewStatus(ViewStatus.DETACHED, clientId, windowId)
+		listener.onViewStatus(ViewStatus.DETACHED, clientId, windowId)
 	}
 
-	private fun sendTouch(clientId: Int, event: MotionEvent?) {
+	private fun sendTouch(listener: RemoteListener, clientId: Int, event: MotionEvent?) {
 		val windowId = views[clientId]?.windowId ?: -1
 		if (event == null || windowId < 0) {
 			return
@@ -670,6 +748,36 @@ open class GodotService : Service() {
 			false,
 			false,
 		)
+	}
+
+	private fun sendMouse(clientId: Int, action: Int, buttons: Int, x: Float, y: Float, dx: Float, dy: Float) {
+		val windowId = views[clientId]?.windowId ?: -1
+		if (windowId < 0) {
+			return
+		}
+		GodotLib.dispatchMouseEventForWindow(
+			windowId,
+			action,
+			buttons,
+			x,
+			y,
+			dx,
+			dy,
+			false,
+			false,
+			1.0f,
+			0.0f,
+			0.0f,
+			false,
+		)
+	}
+
+	private fun sendKey(clientId: Int, keycode: Int, unicode: Int, keyLabel: Int, pressed: Boolean, echo: Boolean) {
+		val windowId = views[clientId]?.windowId ?: -1
+		if (windowId < 0) {
+			return
+		}
+		GodotLib.dispatchKeyEventForWindow(windowId, keycode, unicode, keyLabel, pressed, echo)
 	}
 
 }

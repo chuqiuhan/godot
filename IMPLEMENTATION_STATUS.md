@@ -100,6 +100,19 @@ rendering_device/driver.android="vulkan"
   `SurfaceView` 容器，经 `SurfaceControlViewHost` 返回 `SurfacePackage`，并把其 Surface attach 到 MAIN。
 - 本机二次构建/安装后仍为 3 视图出图（`C:\Work\Godot\m2_final2.png`）。
 
+### 1.7 M3：多客户端 / 投影 / 输入 / 触摸交互
+
+- 多客户端：`GodotService` 改为 `HashMap<IBinder, RemoteListener>`，按连接回复；`views` 按 clientId 全局唯一；
+  客户端死亡用 `IBinder.linkToDeath` 清理该连接的视图。第二客户端 `com.godot.renderclient.b` 的 clientId 4..6。
+- 投影：`Window.world_to_screen(Vector3)` / `Window.screen_to_world(Vector2, depth=1)`（绑定到 `Camera3D`）。
+- 输入：`AndroidInputHandler` 的鼠标/按键事件带 `window_id`；新增 JNI
+  `dispatchMouseEventForWindow` / `dispatchKeyEventForWindow`；服务 `MSG_SEND_MOUSE` / `MSG_SEND_KEY`。
+- 客户端：鼠标 generic motion/scroll、键盘 `dispatchKeyEvent` 转发；SCVH 模式通过 `SurfaceView.setChildSurfacePackage` 显示。
+- 测试工程：6 个视图（两个客户端各 3 个），触摸单指旋转/双指缩放，`view_input.gd` 打印每窗口键鼠，
+  黄色 `P` 标记验证 `world_to_screen`。
+- 真机：A/B 同时 `ATTACHED 1..6`；kill A 后 `Client died; detached clientId=1/2/3`，B 保持；键盘/滚轮路由到 client 4；
+  SCVH `SCVH_CREATED` + `attachSurface(main) ok=true` 出图。
+
 
 ---
 

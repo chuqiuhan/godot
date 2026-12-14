@@ -332,6 +332,10 @@ public:
 	void set_render_interval(int p_interval);
 	int get_render_interval() const;
 
+	/** HMI projection helpers for this window's current Camera3D. */
+	Vector2 world_to_screen(const Vector3 &p_world) const;
+	Vector3 screen_to_world(const Vector2 &p_screen, real_t p_depth = 1.0) const;
+
 	void set_current_screen(int p_screen);
 	int get_current_screen() const;
 
