@@ -87,6 +87,19 @@ rendering_device/driver.android="vulkan"
 - 真机结果：`ATTACHED clientId=1/2/3`；截图 `C:\Work\Godot\m2_multi_final.png`（两列共享世界 + 一列独立世界）；三列触摸分别路由到对应 window。
 - 客户端 APK：`C:\Work\Godot\multiview_client\app\build\outputs\apk\debug\app-debug.apk`（850,629 bytes）。
 
+### 1.6 收尾：前台服务 / 每视图 FPS / SCVH
+
+- 前台服务：`GodotService.onCreate` 调 `startForeground`（渠道 `godot_render_service`）；manifest 增加
+  `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE`、`POST_NOTIFICATIONS`，service 标
+  `foregroundServiceType="specialUse"` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE=render_service`。
+  真机 `dumpsys` 验证 `isForeground=true`。
+- 每视图 `render_interval`：`DisplayServer::window_set/get_render_interval`、Android `WindowData.render_interval`、
+  `Window.render_interval`（GDScript 1..8）；`RendererViewport::draw_viewports` 按窗口跳帧。
+  测试工程 client 1/2/3 设为 1/2/3。
+- SCVH：`MSG_WRAP_ENGINE_WITH_SCVH` 在 headless（无 `godot.containerLayout`）时由服务创建
+  `SurfaceView` 容器，经 `SurfaceControlViewHost` 返回 `SurfacePackage`，并把其 Surface attach 到 MAIN。
+- 本机二次构建/安装后仍为 3 视图出图（`C:\Work\Godot\m2_final2.png`）。
+
 
 ---
 
