@@ -73,6 +73,9 @@ private:
 	bool control_mem = false;
 	bool meta_mem = false;
 
+	/** Window that owns the touches handled by this instance (0 = main window). */
+	int window_id = 0;
+
 	BitField<MouseButtonMask> buttons_state = MouseButtonMask::NONE;
 
 	Vector<TouchPos> touch;
@@ -99,6 +102,9 @@ private:
 	void _cancel_all_touch();
 
 public:
+	void set_window_id(int p_window_id) { window_id = p_window_id; }
+	int get_window_id() const { return window_id; }
+
 	void process_mouse_event(int p_event_action, int p_event_android_buttons_mask, Point2 p_event_pos, Vector2 p_delta, bool p_double_click, bool p_source_mouse_relative, float p_pressure, Vector2 p_tilt, bool p_emulated);
 	void process_touch_event(int p_event, int p_pointer, const Vector<TouchPos> &p_points, bool p_release_previous_touch = true);
 	void process_magnify(Point2 p_pos, float p_factor);

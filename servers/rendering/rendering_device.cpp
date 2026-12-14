@@ -8587,7 +8587,9 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 
 	Error err;
 	RenderingContextDriver::SurfaceID main_surface = 0;
-	is_main_instance = (singleton == this) && (p_main_window != DisplayServerEnums::INVALID_WINDOW_ID);
+	// The main device is the singleton instance, whether or not it has a surface yet.
+	// Android may boot without any surface (render service / early boot) and attach one later.
+	is_main_instance = (singleton == this);
 	if (p_main_window != DisplayServerEnums::INVALID_WINDOW_ID) {
 		// Retrieve the surface from the main window if it was specified.
 		main_surface = p_context->surface_get_from_window(p_main_window);
@@ -8628,10 +8630,11 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 
 	ERR_FAIL_COND_V_MSG((device_index < 0) || (device_index >= int32_t(device_count)), ERR_CANT_CREATE, "None of the devices supports both graphics and present queues.");
 
-	uint32_t frame_count = 1;
-	if (main_surface != 0) {
-		frame_count = MAX(2U, uint32_t(GLOBAL_GET("rendering/rendering_device/vsync/frame_queue_size")));
-	}
+	// The main device keeps >=2 frames in flight even before its surface is attached,
+	// so a late-attached Android surface is not forced to one frame in flight.
+	uint32_t frame_count = is_main_instance
+			? MAX(2U, uint32_t(GLOBAL_GET("rendering/rendering_device/vsync/frame_queue_size")))
+			: 1U;
 
 	frame = 0;
 	max_timestamp_query_elements = GLOBAL_GET("debug/settings/profiler/max_timestamp_query_elements");
@@ -9297,7 +9300,9 @@ void RenderingDevice::_set_max_fps(int p_max_fps) {
 
 RenderingDevice *RenderingDevice::create_local_device() {
 	RenderingDevice *rd = memnew(RenderingDevice);
-	if (rd->initialize(context) != OK) {
+	// Local devices never present, so they must not depend on a main window/surface being available
+	// (relevant on Android where the engine can boot without a surface).
+	if (rd->initialize(context, DisplayServerEnums::INVALID_WINDOW_ID) != OK) {
 		memdelete(rd);
 		return nullptr;
 	}

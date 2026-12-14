@@ -218,11 +218,12 @@ class Godot private constructor(val context: Context) {
 
 	internal var containerLayout: FrameLayout? = null
 	var renderView: GodotRenderView? = null
+	private var headlessRenderLoop: GodotRenderLoop? = null
 
 	/**
 	 * Returns true if the native engine has been initialized through [initEngine], false otherwise.
 	 */
-	private fun isNativeInitialized() = nativeLayerInitializeCompleted && nativeLayerSetupCompleted
+	fun isNativeInitialized() = nativeLayerInitializeCompleted && nativeLayerSetupCompleted
 
 	/**
 	 * Returns true if the engine has been initialized, false otherwise.
@@ -775,7 +776,10 @@ class Godot private constructor(val context: Context) {
 			plugin.onMainDestroy()
 		}
 
-		if (renderView?.blockingExitRenderer(EXIT_RENDERER_TIMEOUT_IN_MS) != true) {
+		if (headlessRenderLoop != null) {
+			// Surface-less engine loop: stop it and let it run `_terminate` on the render thread.
+			stopHeadlessRenderLoop()
+		} else if (renderView?.blockingExitRenderer(EXIT_RENDERER_TIMEOUT_IN_MS) != true) {
 			Log.w(TAG, "Unable to exit the renderer within $EXIT_RENDERER_TIMEOUT_IN_MS ms... Force quitting the process.")
 			onGodotTerminating()
 			forceQuit(0)
@@ -986,8 +990,49 @@ class Godot private constructor(val context: Context) {
 	 * This must be called after the render thread has started.
 	 */
 	fun runOnRenderThread(action: Runnable) {
-		renderView?.queueOnRenderThread(action)
+		val loop = headlessRenderLoop
+		if (loop != null) {
+			loop.post(action)
+		} else {
+			renderView?.queueOnRenderThread(action)
+		}
 	}
+
+	/**
+	 * Starts the engine render loop without requiring any Android surface.
+	 *
+	 * Must be called after [initEngine] succeeded. The engine will run scripts, audio, networking
+	 * and timers; `Main::setup2` creates the display server without a native window. Surfaces can
+	 * be attached later with [GodotLib.attachSurface] posted through [runOnRenderThread].
+	 *
+	 * This is mutually exclusive with [onInitRenderView]: use one or the other.
+	 */
+	fun startHeadlessRenderLoop(host: GodotHost): Boolean {
+		if (!isNativeInitialized()) {
+			Log.e(TAG, "Cannot start the headless render loop before engine initialization")
+			return false
+		}
+		if (renderViewInitialized) {
+			Log.e(TAG, "Cannot start the headless render loop after a render view was created")
+			return false
+		}
+		primaryHost = host
+		if (headlessRenderLoop == null) {
+			headlessRenderLoop = GodotRenderLoop(this).also { it.start() }
+			onStart(host)
+			onResume(host)
+		}
+		return true
+	}
+
+	/** Stops the headless render loop (no-op when it is not running). */
+	fun stopHeadlessRenderLoop() {
+		headlessRenderLoop?.shutdown()
+		headlessRenderLoop = null
+	}
+
+	/** Returns whether the engine is driven by a surface-less render loop. */
+	fun isHeadlessRenderLoopRunning(): Boolean = headlessRenderLoop != null
 
 	/**
 	 * Runs the specified action on the host thread.

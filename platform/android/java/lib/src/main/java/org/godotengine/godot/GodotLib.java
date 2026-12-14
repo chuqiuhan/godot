@@ -97,6 +97,36 @@ public class GodotLib {
 	public static native void newcontext(Surface p_surface);
 
 	/**
+	 * Attaches (or re-attaches) an Android surface to the given Godot window.
+	 *
+	 * Used by the render service to present extra views, and to attach the main window when the
+	 * engine booted without a surface. Must be called on the render thread.
+	 *
+	 * @param p_surface   Surface to render into.
+	 * @param p_window_id Target Godot window id (0 = main window).
+	 * @param p_width     Surface width in pixels.
+	 * @param p_height    Surface height in pixels.
+	 * @return true on success.
+	 */
+	public static native boolean attachSurface(Surface p_surface, int p_window_id, int p_width, int p_height);
+
+	/**
+	 * Resizes an already attached surface (e.g. `SurfaceHolder.Callback.surfaceChanged`).
+	 */
+	public static native void resizeSurface(int p_window_id, int p_width, int p_height);
+
+	/**
+	 * Detaches the surface of a window. The engine keeps running without presenting that window.
+	 */
+	public static native void detachSurface(int p_window_id);
+
+	/**
+	 * Returns the native window id bound to a render-service client id, or -1 if not bound yet.
+	 * Safe to call from any thread.
+	 */
+	public static native int getBoundViewWindowId(int p_client_id);
+
+	/**
 	 * Forward {@link Activity#onBackPressed()} event.
 	 */
 	public static native void back();
@@ -127,6 +157,11 @@ public class GodotLib {
 	 * Forward touch events.
 	 */
 	public static native void dispatchTouchEvent(int event, int pointer, int pointerCount, float[] positions, boolean doubleTap, boolean longPress);
+
+	/**
+	 * Forward touch events to a specific window (render service / extra views).
+	 */
+	public static native void dispatchTouchEventForWindow(int windowId, int event, int pointer, int pointerCount, float[] positions, boolean doubleTap, boolean longPress);
 
 	/**
 	 * Dispatch mouse events

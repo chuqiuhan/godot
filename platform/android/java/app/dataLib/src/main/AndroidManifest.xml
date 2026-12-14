@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application>
         <activity
             android:name="com.godot.game.GodotApp"
@@ -28,5 +32,24 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+
+        <!-- M2 render service test components (see C:\Work\Godot\multiview_test). -->
+        <!-- exported=true lets the separate client APK bind; add a signature permission before shipping. -->
+        <service
+            android:name="org.godotengine.godot.service.GodotService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:process=":render">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="render_service" />
+        </service>
+
+        <activity
+            android:name="org.godotengine.godot.service.RenderServiceTestActivity"
+            android:configChanges="orientation|keyboardHidden|screenSize"
+            android:exported="true"
+            android:label="M2 Render Service Test"
+            android:theme="@style/GodotAppMainTheme" />
     </application>
 </manifest>

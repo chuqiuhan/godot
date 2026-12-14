@@ -100,6 +100,8 @@ bool DisplayServerAndroid::has_feature(DisplayServerEnums::Feature p_feature) co
 		case DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD:
 		case DisplayServerEnums::FEATURE_TEXT_TO_SPEECH:
 			return true;
+		case DisplayServerEnums::FEATURE_SUBWINDOWS:
+			return multiview_enabled;
 		case DisplayServerEnums::FEATURE_ACCESSIBILITY_SCREEN_READER:
 			return AccessibilityServer::get_singleton()->is_supported();
 		default:
@@ -360,7 +362,15 @@ Size2i DisplayServerAndroid::screen_get_size(int p_screen) const {
 	int screen_count = get_screen_count();
 	ERR_FAIL_INDEX_V(p_screen, screen_count, Size2i());
 
-	return OS_Android::get_singleton()->get_display_size();
+	Size2i display_size = OS_Android::get_singleton()->get_display_size();
+	if (display_size.x <= 0 || display_size.y <= 0) {
+		// Surface-less boot: the Java side may not have reported a display size yet.
+		const WindowData *main_wd = windows.getptr(DisplayServerEnums::MAIN_WINDOW_ID);
+		if (main_wd != nullptr) {
+			return main_wd->size;
+		}
+	}
+	return display_size;
 }
 
 Rect2i DisplayServerAndroid::screen_get_usable_rect(int p_screen) const {
@@ -368,7 +378,7 @@ Rect2i DisplayServerAndroid::screen_get_usable_rect(int p_screen) const {
 	int screen_count = get_screen_count();
 	ERR_FAIL_INDEX_V(p_screen, screen_count, Rect2i());
 
-	Size2i display_size = OS_Android::get_singleton()->get_display_size();
+	Size2i display_size = screen_get_size(p_screen);
 	return Rect2i(0, 0, display_size.width, display_size.height);
 }
 
@@ -460,23 +470,27 @@ bool DisplayServerAndroid::has_hardware_keyboard() const {
 }
 
 void DisplayServerAndroid::window_set_window_event_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
-	ERR_FAIL_COND(p_window != DisplayServerEnums::MAIN_WINDOW_ID);
-	window_event_callback = p_callable;
+	WindowData *wd = windows.getptr(p_window);
+	ERR_FAIL_NULL(wd);
+	wd->window_event_callback = p_callable;
 }
 
 void DisplayServerAndroid::window_set_input_event_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
-	ERR_FAIL_COND(p_window != DisplayServerEnums::MAIN_WINDOW_ID);
-	input_event_callback = p_callable;
+	WindowData *wd = windows.getptr(p_window);
+	ERR_FAIL_NULL(wd);
+	wd->input_event_callback = p_callable;
 }
 
 void DisplayServerAndroid::window_set_input_text_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
-	ERR_FAIL_COND(p_window != DisplayServerEnums::MAIN_WINDOW_ID);
-	input_text_callback = p_callable;
+	WindowData *wd = windows.getptr(p_window);
+	ERR_FAIL_NULL(wd);
+	wd->input_text_callback = p_callable;
 }
 
 void DisplayServerAndroid::window_set_rect_changed_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
-	ERR_FAIL_COND(p_window != DisplayServerEnums::MAIN_WINDOW_ID);
-	rect_changed_callback = p_callable;
+	WindowData *wd = windows.getptr(p_window);
+	ERR_FAIL_NULL(wd);
+	wd->rect_changed_callback = p_callable;
 }
 
 void DisplayServerAndroid::window_set_drop_files_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
@@ -495,24 +509,55 @@ void DisplayServerAndroid::_window_callback(const Callable &p_callable, bool p_d
 }
 
 void DisplayServerAndroid::send_window_event(DisplayServerEnums::WindowEvent p_event, bool p_deferred) const {
-	_window_callback(window_event_callback, p_deferred, int(p_event));
+	send_window_event(DisplayServerEnums::MAIN_WINDOW_ID, p_event, p_deferred);
+}
+
+void DisplayServerAndroid::send_window_event(DisplayServerEnums::WindowID p_window, DisplayServerEnums::WindowEvent p_event, bool p_deferred) const {
+	const WindowData *wd = windows.getptr(p_window);
+	if (wd == nullptr) {
+		return;
+	}
+	_window_callback(wd->window_event_callback, p_deferred, int(p_event));
 }
 
 void DisplayServerAndroid::send_input_event(const Ref<InputEvent> &p_event) const {
-	_window_callback(input_event_callback, false, p_event);
+	const WindowData *wd = windows.getptr(DisplayServerEnums::MAIN_WINDOW_ID);
+	if (wd == nullptr) {
+		return;
+	}
+	_window_callback(wd->input_event_callback, false, p_event);
+}
+
+void DisplayServerAndroid::send_input_event(DisplayServerEnums::WindowID p_window, const Ref<InputEvent> &p_event) const {
+	const WindowData *wd = windows.getptr(p_window);
+	if (wd == nullptr) {
+		return;
+	}
+	_window_callback(wd->input_event_callback, false, p_event);
 }
 
 void DisplayServerAndroid::send_input_text(const String &p_text) const {
-	_window_callback(input_text_callback, false, p_text, false);
+	const WindowData *wd = windows.getptr(DisplayServerEnums::MAIN_WINDOW_ID);
+	if (wd == nullptr) {
+		return;
+	}
+	_window_callback(wd->input_text_callback, false, p_text, false);
 }
 
 void DisplayServerAndroid::_dispatch_input_events(const Ref<InputEvent> &p_event) {
-	DisplayServerAndroid::get_singleton()->send_input_event(p_event);
+	DisplayServerEnums::WindowID window = DisplayServerEnums::MAIN_WINDOW_ID;
+	Ref<InputEventFromWindow> from_window = p_event;
+	if (from_window.is_valid()) {
+		window = (DisplayServerEnums::WindowID)from_window->get_window_id();
+	}
+	DisplayServerAndroid::get_singleton()->send_input_event(window, p_event);
 }
 
 Vector<DisplayServerEnums::WindowID> DisplayServerAndroid::get_window_list() const {
 	Vector<DisplayServerEnums::WindowID> ret;
-	ret.push_back(DisplayServerEnums::MAIN_WINDOW_ID);
+	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+		ret.push_back(E.key);
+	}
 	return ret;
 }
 
@@ -521,10 +566,14 @@ DisplayServerEnums::WindowID DisplayServerAndroid::get_window_at_screen_position
 }
 
 int64_t DisplayServerAndroid::window_get_native_handle(DisplayServerEnums::HandleType p_handle_type, DisplayServerEnums::WindowID p_window) const {
-	ERR_FAIL_COND_V(p_window != DisplayServerEnums::MAIN_WINDOW_ID, 0);
+	const WindowData *wd = windows.getptr(p_window);
+	ERR_FAIL_NULL_V(wd, 0);
 	switch (p_handle_type) {
 		case DisplayServerEnums::WINDOW_HANDLE: {
-			return reinterpret_cast<int64_t>(static_cast<OS_Android *>(OS::get_singleton())->get_godot_java()->get_activity());
+			if (p_window == DisplayServerEnums::MAIN_WINDOW_ID) {
+				return reinterpret_cast<int64_t>(static_cast<OS_Android *>(OS::get_singleton())->get_godot_java()->get_activity());
+			}
+			return reinterpret_cast<int64_t>(wd->native_window);
 		}
 		case DisplayServerEnums::WINDOW_VIEW: {
 			return 0; // Not supported.
@@ -558,13 +607,15 @@ int64_t DisplayServerAndroid::window_get_native_handle(DisplayServerEnums::Handl
 }
 
 void DisplayServerAndroid::window_attach_instance_id(ObjectID p_instance, DisplayServerEnums::WindowID p_window) {
-	ERR_FAIL_COND(p_window != DisplayServerEnums::MAIN_WINDOW_ID);
-	window_attached_instance_id = p_instance;
+	WindowData *wd = windows.getptr(p_window);
+	ERR_FAIL_NULL(wd);
+	wd->attached_instance_id = p_instance;
 }
 
 ObjectID DisplayServerAndroid::window_get_attached_instance_id(DisplayServerEnums::WindowID p_window) const {
-	ERR_FAIL_COND_V(p_window != DisplayServerEnums::MAIN_WINDOW_ID, ObjectID());
-	return window_attached_instance_id;
+	const WindowData *wd = windows.getptr(p_window);
+	ERR_FAIL_NULL_V(wd, ObjectID());
+	return wd->attached_instance_id;
 }
 
 void DisplayServerAndroid::window_set_title(const String &p_title, DisplayServerEnums::WindowID p_window) {
@@ -572,7 +623,7 @@ void DisplayServerAndroid::window_set_title(const String &p_title, DisplayServer
 }
 
 int DisplayServerAndroid::window_get_current_screen(DisplayServerEnums::WindowID p_window) const {
-	ERR_FAIL_COND_V(p_window != DisplayServerEnums::MAIN_WINDOW_ID, DisplayServerEnums::INVALID_SCREEN);
+	ERR_FAIL_COND_V(!windows.has(p_window), DisplayServerEnums::INVALID_SCREEN);
 	return 0;
 }
 
@@ -596,8 +647,69 @@ void DisplayServerAndroid::window_set_transient(DisplayServerEnums::WindowID p_w
 	// Not supported on Android.
 }
 
+void DisplayServerAndroid::window_set_mouse_passthrough(const Vector<Vector2> &p_region, DisplayServerEnums::WindowID p_window) {
+	// Not supported on Android.
+}
+
+DisplayServerEnums::WindowID DisplayServerAndroid::create_sub_window(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Rect2i &p_rect, bool p_exclusive, DisplayServerEnums::WindowID p_transient_parent) {
+	ERR_FAIL_COND_V_MSG(!multiview_enabled, DisplayServerEnums::INVALID_WINDOW_ID, "Multi-window mode is not enabled (render_service/enabled).");
+
+	const DisplayServerEnums::WindowID id = window_id_counter++;
+	WindowData &wd = windows[id];
+	wd.id = id;
+	wd.size = p_rect.size;
+	wd.visible = true;
+	wd.vsync_mode = p_vsync_mode;
+	wd.flags = p_flags;
+	return id;
+}
+
+void DisplayServerAndroid::show_window(DisplayServerEnums::WindowID p_id) {
+	WindowData *wd = windows.getptr(p_id);
+	ERR_FAIL_NULL(wd);
+	wd->visible = true;
+}
+
+void DisplayServerAndroid::delete_sub_window(DisplayServerEnums::WindowID p_id) {
+	if (p_id == DisplayServerEnums::MAIN_WINDOW_ID) {
+		// The root window is destroyed at shutdown; release its surface but keep the window record.
+		detach_surface(p_id);
+		return;
+	}
+	detach_surface(p_id);
+	windows.erase(p_id);
+}
+
 void DisplayServerAndroid::window_set_max_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
 	// Not supported on Android.
+}
+
+void DisplayServerAndroid::bind_window_to_client(int p_client_id, DisplayServerEnums::WindowID p_window) {
+	MutexLock lock(client_windows_mutex);
+	if (!windows.has(p_window)) {
+		client_windows.erase(p_client_id);
+		return;
+	}
+	client_windows[p_client_id] = p_window;
+	windows[p_window].client_id = p_client_id;
+}
+
+DisplayServerEnums::WindowID DisplayServerAndroid::get_window_id_for_client(int p_client_id) const {
+	MutexLock lock(client_windows_mutex);
+	const DisplayServerEnums::WindowID *window_id = client_windows.getptr(p_client_id);
+	return window_id != nullptr ? *window_id : DisplayServerEnums::INVALID_WINDOW_ID;
+}
+
+void DisplayServerAndroid::window_set_render_interval(int p_interval, DisplayServerEnums::WindowID p_window) {
+	WindowData *wd = windows.getptr(p_window);
+	if (wd != nullptr) {
+		wd->render_interval = CLAMP(p_interval, 1, 8);
+	}
+}
+
+int DisplayServerAndroid::window_get_render_interval(DisplayServerEnums::WindowID p_window) const {
+	const WindowData *wd = windows.getptr(p_window);
+	return wd != nullptr ? wd->render_interval : 1;
 }
 
 Size2i DisplayServerAndroid::window_get_max_size(DisplayServerEnums::WindowID p_window) const {
@@ -613,19 +725,36 @@ Size2i DisplayServerAndroid::window_get_min_size(DisplayServerEnums::WindowID p_
 }
 
 void DisplayServerAndroid::window_set_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
-	// Not supported on Android.
+	WindowData *wd = windows.getptr(p_window);
+	ERR_FAIL_NULL(wd);
+	// The main window size is driven by the display/surface once it is attached. Before that
+	// (surface-less boot) and for extra views, remember the requested size.
+	if (p_window == DisplayServerEnums::MAIN_WINDOW_ID && wd->surface_attached) {
+		return;
+	}
+	wd->size = p_size;
 }
 
 Size2i DisplayServerAndroid::window_get_size(DisplayServerEnums::WindowID p_window) const {
-	return OS_Android::get_singleton()->get_display_size();
+	const WindowData *wd = windows.getptr(p_window);
+	if (wd == nullptr) {
+		return OS_Android::get_singleton()->get_display_size();
+	}
+	return wd->size;
 }
 
 Size2i DisplayServerAndroid::window_get_size_with_decorations(DisplayServerEnums::WindowID p_window) const {
-	return OS_Android::get_singleton()->get_display_size();
+	return window_get_size(p_window);
 }
 
 void DisplayServerAndroid::window_set_mode(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::WindowID p_window) {
-	OS_Android::get_singleton()->get_godot_java()->enable_immersive_mode(p_mode == DisplayServerEnums::WINDOW_MODE_FULLSCREEN || p_mode == DisplayServerEnums::WINDOW_MODE_EXCLUSIVE_FULLSCREEN);
+	// Immersive mode is an Activity-level property; only the main window may drive it.
+	if (p_window != DisplayServerEnums::MAIN_WINDOW_ID) {
+		return;
+	}
+	GodotJavaWrapper *godot_java = OS_Android::get_singleton()->get_godot_java();
+	ERR_FAIL_NULL(godot_java);
+	godot_java->enable_immersive_mode(p_mode == DisplayServerEnums::WINDOW_MODE_FULLSCREEN || p_mode == DisplayServerEnums::WINDOW_MODE_EXCLUSIVE_FULLSCREEN);
 }
 
 DisplayServerEnums::WindowMode DisplayServerAndroid::window_get_mode(DisplayServerEnums::WindowID p_window) const {
@@ -641,18 +770,28 @@ bool DisplayServerAndroid::window_is_maximize_allowed(DisplayServerEnums::Window
 }
 
 void DisplayServerAndroid::window_set_flag(DisplayServerEnums::WindowFlags p_flag, bool p_enabled, DisplayServerEnums::WindowID p_window) {
-	// Not supported on Android.
+	WindowData *wd = windows.getptr(p_window);
+	ERR_FAIL_NULL(wd);
+	if ((int)p_flag < 0 || (int)p_flag >= 32) {
+		return;
+	}
+	if (p_enabled) {
+		wd->flags |= (1u << (int)p_flag);
+	} else {
+		wd->flags &= ~(1u << (int)p_flag);
+	}
 }
 
 bool DisplayServerAndroid::window_get_flag(DisplayServerEnums::WindowFlags p_flag, DisplayServerEnums::WindowID p_window) const {
-	ERR_FAIL_COND_V(p_window != DisplayServerEnums::MAIN_WINDOW_ID, false);
-	switch (p_flag) {
-		case DisplayServerEnums::WindowFlags::WINDOW_FLAG_TRANSPARENT:
-			return is_window_transparency_available();
-
-		default:
-			return false;
+	const WindowData *wd = windows.getptr(p_window);
+	ERR_FAIL_NULL_V(wd, false);
+	if (p_flag == DisplayServerEnums::WindowFlags::WINDOW_FLAG_TRANSPARENT) {
+		return is_window_transparency_available();
 	}
+	if ((int)p_flag < 0 || (int)p_flag >= 32) {
+		return false;
+	}
+	return (wd->flags & (1u << (int)p_flag)) != 0;
 }
 
 void DisplayServerAndroid::window_request_attention(DisplayServerEnums::WindowID p_window) {
@@ -664,15 +803,21 @@ void DisplayServerAndroid::window_move_to_foreground(DisplayServerEnums::WindowI
 }
 
 bool DisplayServerAndroid::window_is_focused(DisplayServerEnums::WindowID p_window) const {
-	return true;
+	return focused_window == p_window;
 }
 
 bool DisplayServerAndroid::window_can_draw(DisplayServerEnums::WindowID p_window) const {
-	return true;
+	const WindowData *wd = windows.getptr(p_window);
+	return wd != nullptr && wd->can_draw && wd->visible;
 }
 
 bool DisplayServerAndroid::can_any_window_draw() const {
-	return true;
+	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+		if (E.value.can_draw && E.value.visible) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void DisplayServerAndroid::window_set_color(const Color &p_color) {
@@ -764,46 +909,197 @@ void DisplayServerAndroid::free_vulkan_global_context() {
 
 void DisplayServerAndroid::reset_window() {
 #if defined(RD_ENABLED)
-	if (rendering_context_global) {
+	if (!rendering_context_global) {
+		return;
+	}
+	const DisplayServerEnums::WindowID w = DisplayServerEnums::MAIN_WINDOW_ID;
+	WindowData *wd = windows.getptr(w);
+	ERR_FAIL_NULL(wd);
+
+	// Idempotent: only tear down if a context window (VkSurface) actually exists.
+	if (rendering_context_global->surface_get_from_window(w) != 0) {
 		if (rendering_device) {
-			rendering_device->screen_free(DisplayServerEnums::MAIN_WINDOW_ID);
+			rendering_device->screen_free(w);
 		}
+		rendering_context_global->window_destroy(w);
+		wd->surface_attached = false;
+		wd->can_draw = false;
+	}
 
-		DisplayServerEnums::VSyncMode last_vsync_mode = rendering_context_global->window_get_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID);
-		rendering_context_global->window_destroy(DisplayServerEnums::MAIN_WINDOW_ID);
+	ANativeWindow *native_window = OS_Android::get_singleton()->get_native_window();
+	if (native_window == nullptr) {
+		// Surface-less boot: keep running without a swap chain.
+		return;
+	}
 
-		union {
+	union {
 #ifdef VULKAN_ENABLED
-			RenderingContextDriverVulkanAndroid::WindowPlatformData vulkan;
+		RenderingContextDriverVulkanAndroid::WindowPlatformData vulkan;
 #endif
-		} wpd;
+	} wpd;
 #ifdef VULKAN_ENABLED
-		if (rendering_driver == "vulkan") {
-			ANativeWindow *native_window = OS_Android::get_singleton()->get_native_window();
-			ERR_FAIL_NULL(native_window);
-			wpd.vulkan.window = native_window;
-		}
+	if (rendering_driver == "vulkan") {
+		wpd.vulkan.window = native_window;
+	}
 #endif
 
-		if (rendering_context_global->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd) != OK) {
-			ERR_PRINT(vformat("Failed to reset %s window.", rendering_driver));
+	if (rendering_context_global->window_create(w, &wpd) != OK) {
+		ERR_PRINT(vformat("Failed to reset %s window.", rendering_driver));
+		return;
+	}
+
+	Size2i size = wd->size;
+	if (size.x <= 0 || size.y <= 0) {
+		size = OS_Android::get_singleton()->get_display_size();
+		wd->size = size;
+	}
+	rendering_context_global->window_set_size(w, size.width, size.height);
+	rendering_context_global->window_set_vsync_mode(w, wd->vsync_mode);
+
+	if (rendering_device) {
+		if (rendering_device->screen_create(w) != OK) {
+			ERR_PRINT("Failed to create swap chain for the main window.");
+			rendering_context_global->window_destroy(w);
 			return;
 		}
-
-		Size2i display_size = OS_Android::get_singleton()->get_display_size();
-		rendering_context_global->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, display_size.width, display_size.height);
-		rendering_context_global->window_set_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID, last_vsync_mode);
-
-		if (rendering_device) {
-			rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
-		}
+		wd->surface_attached = true;
+		wd->can_draw = true;
 	}
 #endif
 }
 
+Error DisplayServerAndroid::attach_surface(DisplayServerEnums::WindowID p_window, ANativeWindow *p_native, const Size2i &p_size) {
+	ERR_FAIL_NULL_V(p_native, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V_MSG(!windows.has(p_window), ERR_DOES_NOT_EXIST, "Unknown window.");
+	ERR_FAIL_COND_V_MSG(rendering_driver != "vulkan", ERR_UNAVAILABLE, "Surface attach is only supported with the Vulkan driver.");
+
+	if (p_window == DisplayServerEnums::MAIN_WINDOW_ID) {
+		// Order matters: release the old swap chain/VkSurface before replacing the ANativeWindow.
+		if (windows[p_window].surface_attached) {
+			detach_surface(p_window);
+		}
+		OS_Android::get_singleton()->set_native_window(p_native);
+		WindowData &wd = windows[p_window];
+		Size2i size = p_size;
+		if (size.x <= 0 || size.y <= 0) {
+			size = OS_Android::get_singleton()->get_display_size();
+		}
+		if (size.x <= 0 || size.y <= 0) {
+			size = wd.size;
+		}
+		wd.size = size;
+		reset_window();
+		wd.can_draw = wd.surface_attached;
+		notify_surface_changed(size.width, size.height);
+		return wd.surface_attached ? OK : ERR_CANT_CREATE;
+	}
+
+	if (windows[p_window].surface_attached) {
+		detach_surface(p_window);
+	}
+
+	WindowData &wd = windows[p_window];
+
+#ifdef VULKAN_ENABLED
+	ERR_FAIL_NULL_V(rendering_context_global, ERR_UNAVAILABLE);
+#endif
+	ANativeWindow_acquire(p_native);
+	wd.native_window = p_native;
+	wd.size = (p_size.x > 0 && p_size.y > 0) ? p_size : Size2i(ANativeWindow_getWidth(p_native), ANativeWindow_getHeight(p_native));
+
+#ifdef VULKAN_ENABLED
+	RenderingContextDriverVulkanAndroid::WindowPlatformData wpd;
+	wpd.window = p_native;
+	if (rendering_context_global->window_create(p_window, &wpd) != OK) {
+		ANativeWindow_release(wd.native_window);
+		wd.native_window = nullptr;
+		return ERR_CANT_CREATE;
+	}
+	rendering_context_global->window_set_size(p_window, wd.size.width, wd.size.height);
+	rendering_context_global->window_set_vsync_mode(p_window, wd.vsync_mode);
+	if (rendering_device && rendering_device->screen_create(p_window) != OK) {
+		rendering_context_global->window_destroy(p_window);
+		ANativeWindow_release(wd.native_window);
+		wd.native_window = nullptr;
+		return ERR_CANT_CREATE;
+	}
+#endif
+	wd.surface_attached = true;
+	wd.can_draw = true;
+	_window_callback(wd.rect_changed_callback, false, Rect2i(Point2i(), wd.size));
+	send_window_event(p_window, DisplayServerEnums::WINDOW_EVENT_FOCUS_IN);
+	return OK;
+}
+
+void DisplayServerAndroid::detach_surface(DisplayServerEnums::WindowID p_window) {
+	WindowData *wd = windows.getptr(p_window);
+	if (wd == nullptr) {
+		return;
+	}
+	const bool was_attached = wd->surface_attached;
+	wd->can_draw = false;
+	wd->surface_attached = false;
+
+	if (p_window == DisplayServerEnums::MAIN_WINDOW_ID) {
+		if (was_attached) {
+			if (rendering_device) {
+				rendering_device->screen_free(p_window);
+			}
+			if (rendering_context_global) {
+				rendering_context_global->window_destroy(p_window);
+			}
+		}
+		// Releases OS_Android's reference (see OS_Android::set_native_window).
+		OS_Android::get_singleton()->set_native_window(nullptr);
+		wd->native_window = nullptr;
+		return;
+	}
+
+#ifdef RD_ENABLED
+	if (was_attached) {
+		if (rendering_device) {
+			rendering_device->screen_free(p_window);
+		}
+		if (rendering_context_global) {
+			rendering_context_global->window_destroy(p_window);
+		}
+	}
+#endif
+	if (wd->native_window != nullptr) {
+		ANativeWindow_release(wd->native_window);
+		wd->native_window = nullptr;
+	}
+	send_window_event(p_window, DisplayServerEnums::WINDOW_EVENT_FOCUS_OUT);
+}
+
+void DisplayServerAndroid::resize_surface(DisplayServerEnums::WindowID p_window, const Size2i &p_size) {
+	WindowData *wd = windows.getptr(p_window);
+	if (wd == nullptr) {
+		return;
+	}
+	if (wd->size == p_size) {
+		return;
+	}
+	wd->size = p_size;
+#if defined(RD_ENABLED)
+	if (rendering_context_global && wd->surface_attached) {
+		rendering_context_global->window_set_size(p_window, p_size.width, p_size.height);
+	}
+#endif
+	if (p_window == DisplayServerEnums::MAIN_WINDOW_ID) {
+		notify_surface_changed(p_size.width, p_size.height);
+	} else {
+		_window_callback(wd->rect_changed_callback, false, Rect2i(Point2i(), p_size));
+	}
+}
+
 void DisplayServerAndroid::notify_surface_changed(int p_width, int p_height) {
-	if (rect_changed_callback.is_valid()) {
-		rect_changed_callback.call(Rect2i(0, 0, p_width, p_height));
+	WindowData *wd = windows.getptr(DisplayServerEnums::MAIN_WINDOW_ID);
+	if (wd != nullptr) {
+		wd->size = Size2i(p_width, p_height);
+	}
+	if (wd != nullptr) {
+		_window_callback(wd->rect_changed_callback, false, Rect2i(0, 0, p_width, p_height));
 	}
 }
 
@@ -820,6 +1116,9 @@ DisplayServerAndroid::DisplayServerAndroid(const String &p_rendering_driver, Dis
 
 	keep_screen_on = GLOBAL_GET("display/window/energy_saving/keep_screen_on");
 
+	const bool render_service_enabled = GLOBAL_GET("render_service/enabled");
+	multiview_enabled = render_service_enabled && rendering_driver == "vulkan";
+
 	native_menu = memnew(NativeMenu);
 
 #ifdef VULKAN_ENABLED
@@ -832,29 +1131,48 @@ DisplayServerAndroid::DisplayServerAndroid(const String &p_rendering_driver, Dis
 		}
 
 		ANativeWindow *native_window = OS_Android::get_singleton()->get_native_window();
-		ERR_FAIL_NULL(native_window);
+		const bool has_surface = native_window != nullptr;
 
-		RenderingContextDriverVulkanAndroid::WindowPlatformData wpd;
-		wpd.window = native_window;
+		WindowData &main_wd = windows[DisplayServerEnums::MAIN_WINDOW_ID];
+		main_wd.id = DisplayServerEnums::MAIN_WINDOW_ID;
+		// Without a surface we use the requested size so the root viewport has a valid size
+		// while the engine runs headless; it is updated once a surface is attached.
+		main_wd.size = p_resolution;
+		main_wd.visible = true;
+		main_wd.can_draw = false;
+		main_wd.vsync_mode = p_vsync_mode;
 
-		if (rendering_context_global->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd) != OK) {
-			ERR_PRINT(vformat("Failed to create %s window.", rendering_driver));
-			r_error = ERR_UNAVAILABLE;
-			return;
+		if (has_surface) {
+			RenderingContextDriverVulkanAndroid::WindowPlatformData wpd;
+			wpd.window = native_window;
+
+			if (rendering_context_global->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd) != OK) {
+				ERR_PRINT(vformat("Failed to create %s window.", rendering_driver));
+				r_error = ERR_UNAVAILABLE;
+				return;
+			}
+
+			Size2i display_size = OS_Android::get_singleton()->get_display_size();
+			rendering_context_global->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, display_size.width, display_size.height);
+			rendering_context_global->window_set_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID, p_vsync_mode);
+			main_wd.native_window = native_window;
+			main_wd.size = display_size;
+			main_wd.surface_attached = true;
+			main_wd.can_draw = true;
 		}
 
-		Size2i display_size = OS_Android::get_singleton()->get_display_size();
-		rendering_context_global->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, display_size.width, display_size.height);
-		rendering_context_global->window_set_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID, p_vsync_mode);
-
 		rendering_device = memnew(RenderingDevice);
-		if (rendering_device->initialize(rendering_context_global, DisplayServerEnums::MAIN_WINDOW_ID) != OK) {
+		const DisplayServerEnums::WindowID rd_window =
+				has_surface ? DisplayServerEnums::MAIN_WINDOW_ID : DisplayServerEnums::INVALID_WINDOW_ID;
+		if (rendering_device->initialize(rendering_context_global, rd_window) != OK) {
 			rendering_device = nullptr;
 			r_error = ERR_UNAVAILABLE;
 			return;
 		}
 
-		rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
+		if (has_surface) {
+			rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
+		}
 
 		RendererCompositorRD::make_current();
 	}
@@ -863,6 +1181,14 @@ DisplayServerAndroid::DisplayServerAndroid(const String &p_rendering_driver, Dis
 #if defined(GLES3_ENABLED)
 	if (rendering_driver == "opengl3") {
 		RasterizerGLES3::make_current(false);
+
+		// GLES3 has no multi-window support; keep the legacy single-window behavior.
+		WindowData &main_wd = windows[DisplayServerEnums::MAIN_WINDOW_ID];
+		main_wd.id = DisplayServerEnums::MAIN_WINDOW_ID;
+		main_wd.size = OS_Android::get_singleton()->get_display_size();
+		main_wd.visible = true;
+		main_wd.surface_attached = true;
+		main_wd.can_draw = true;
 	}
 #endif
 
@@ -878,6 +1204,16 @@ DisplayServerAndroid::~DisplayServerAndroid() {
 	}
 
 #if defined(RD_ENABLED)
+	// Release every attached surface (and the native window references of extra views) while the
+	// rendering device is still alive.
+	Vector<DisplayServerEnums::WindowID> window_ids;
+	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+		window_ids.push_back(E.key);
+	}
+	for (const DisplayServerEnums::WindowID &window_id : window_ids) {
+		detach_surface(window_id);
+	}
+
 	memdelete(rendering_device);
 
 	free_vulkan_global_context();
@@ -909,7 +1245,9 @@ void DisplayServerAndroid::_mouse_update_mode() {
 			? mouse_mode_override
 			: mouse_mode_base;
 
-	if (!OS_Android::get_singleton()->get_godot_java()->get_godot_view()->can_update_pointer_icon() || !OS_Android::get_singleton()->get_godot_java()->get_godot_view()->can_capture_pointer()) {
+	GodotJavaWrapper *godot_java = OS_Android::get_singleton()->get_godot_java();
+	GodotJavaViewWrapper *godot_view = godot_java != nullptr ? godot_java->get_godot_view() : nullptr;
+	if (godot_view == nullptr || !godot_view->can_update_pointer_icon() || !godot_view->can_capture_pointer()) {
 		return;
 	}
 	if (mouse_mode == wanted_mouse_mode) {
@@ -917,15 +1255,15 @@ void DisplayServerAndroid::_mouse_update_mode() {
 	}
 
 	if (wanted_mouse_mode == DisplayServerEnums::MouseMode::MOUSE_MODE_HIDDEN) {
-		OS_Android::get_singleton()->get_godot_java()->get_godot_view()->set_pointer_icon(CURSOR_TYPE_NULL);
+		godot_view->set_pointer_icon(CURSOR_TYPE_NULL);
 	} else {
 		cursor_set_shape(cursor_shape);
 	}
 
 	if (wanted_mouse_mode == DisplayServerEnums::MouseMode::MOUSE_MODE_CAPTURED) {
-		OS_Android::get_singleton()->get_godot_java()->get_godot_view()->request_pointer_capture();
+		godot_view->request_pointer_capture();
 	} else {
-		OS_Android::get_singleton()->get_godot_java()->get_godot_view()->release_pointer_capture();
+		godot_view->release_pointer_capture();
 	}
 
 	mouse_mode = wanted_mouse_mode;
@@ -975,7 +1313,10 @@ BitField<MouseButtonMask> DisplayServerAndroid::mouse_get_button_state() const {
 }
 
 void DisplayServerAndroid::_cursor_set_shape_helper(DisplayServerEnums::CursorShape p_shape, bool force) {
-	if (!OS_Android::get_singleton()->get_godot_java()->get_godot_view()->can_update_pointer_icon()) {
+	GodotJavaWrapper *godot_java = OS_Android::get_singleton()->get_godot_java();
+	GodotJavaViewWrapper *godot_view = godot_java != nullptr ? godot_java->get_godot_view() : nullptr;
+	// Surface-less service mode has no GodotRenderView; cursor updates are not available.
+	if (godot_view == nullptr || !godot_view->can_update_pointer_icon()) {
 		return;
 	}
 	if (cursor_shape == p_shape && !force) {
@@ -985,7 +1326,7 @@ void DisplayServerAndroid::_cursor_set_shape_helper(DisplayServerEnums::CursorSh
 	cursor_shape = p_shape;
 
 	if (mouse_mode == DisplayServerEnums::MouseMode::MOUSE_MODE_VISIBLE || mouse_mode == DisplayServerEnums::MouseMode::MOUSE_MODE_CONFINED) {
-		OS_Android::get_singleton()->get_godot_java()->get_godot_view()->set_pointer_icon(android_cursors[cursor_shape]);
+		godot_view->set_pointer_icon(android_cursors[cursor_shape]);
 	}
 }
 
@@ -1000,28 +1341,36 @@ DisplayServerEnums::CursorShape DisplayServerAndroid::cursor_get_shape() const {
 
 void DisplayServerAndroid::cursor_set_custom_image(const Ref<Resource> &p_cursor, DisplayServerEnums::CursorShape p_shape, const Vector2 &p_hotspot) {
 	ERR_FAIL_INDEX(p_shape, DisplayServerEnums::CURSOR_MAX);
+	GodotJavaWrapper *godot_java = OS_Android::get_singleton()->get_godot_java();
+	GodotJavaViewWrapper *godot_view = godot_java != nullptr ? godot_java->get_godot_view() : nullptr;
+	if (godot_view == nullptr) {
+		return;
+	}
 	String cursor_path = p_cursor.is_valid() ? p_cursor->get_path() : "";
 	if (!cursor_path.is_empty()) {
 		cursor_path = ProjectSettings::get_singleton()->globalize_path(cursor_path);
 	}
-	OS_Android::get_singleton()->get_godot_java()->get_godot_view()->configure_pointer_icon(android_cursors[cursor_shape], cursor_path, p_hotspot);
+	godot_view->configure_pointer_icon(android_cursors[cursor_shape], cursor_path, p_hotspot);
 	_cursor_set_shape_helper(p_shape, true);
 }
 
 void DisplayServerAndroid::window_set_vsync_mode(DisplayServerEnums::VSyncMode p_vsync_mode, DisplayServerEnums::WindowID p_window) {
+	WindowData *wd = windows.getptr(p_window);
+	if (wd != nullptr) {
+		wd->vsync_mode = p_vsync_mode;
+	}
 #if defined(RD_ENABLED)
-	if (rendering_context_global) {
+	if (rendering_context_global && rendering_context_global->surface_get_from_window(p_window) != 0) {
 		rendering_context_global->window_set_vsync_mode(p_window, p_vsync_mode);
 	}
 #endif
 }
 
 DisplayServerEnums::VSyncMode DisplayServerAndroid::window_get_vsync_mode(DisplayServerEnums::WindowID p_window) const {
-#if defined(RD_ENABLED)
-	if (rendering_context_global) {
-		return rendering_context_global->window_get_vsync_mode(p_window);
+	const WindowData *wd = windows.getptr(p_window);
+	if (wd != nullptr) {
+		return wd->vsync_mode;
 	}
-#endif
 	return DisplayServerEnums::VSYNC_ENABLED;
 }
 

@@ -217,6 +217,11 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
 		return;
 	}
 
+	if (!DisplayServer::get_singleton()->window_can_draw(DisplayServerEnums::MAIN_WINDOW_ID)) {
+		// No surface yet (surface-less boot), or the window is minimized: skip the splash.
+		return;
+	}
+
 	Error err = RD::get_singleton()->screen_prepare_for_drawing(DisplayServerEnums::MAIN_WINDOW_ID);
 	if (err != OK) {
 		// Window is minimized and does not have valid swapchain, skip drawing without printing errors.

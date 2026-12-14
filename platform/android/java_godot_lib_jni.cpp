@@ -53,6 +53,7 @@
 #include "core/os/thread.h"
 #include "core/os/thread_safe.h"
 #include "core/profiling/profiling.h"
+#include "core/templates/hash_map.h"
 #include "main/main.h"
 #include "servers/audio/audio_server.h"
 #include "servers/camera/camera_server.h"
@@ -77,6 +78,23 @@ static OS_Android *os_android = nullptr;
 static AndroidInputHandler *input_handler = nullptr;
 static GodotJavaWrapper *godot_java = nullptr;
 static GodotIOJavaWrapper *godot_io_java = nullptr;
+
+// Extra views (render service) get one input handler per window so their touch state is isolated.
+static HashMap<int, AndroidInputHandler *> window_input_handlers;
+
+static AndroidInputHandler *get_input_handler_for_window(int p_window_id) {
+	if (p_window_id <= (int)DisplayServerEnums::MAIN_WINDOW_ID) {
+		return input_handler;
+	}
+	AndroidInputHandler **handler = window_input_handlers.getptr(p_window_id);
+	if (handler == nullptr) {
+		AndroidInputHandler *new_handler = new AndroidInputHandler();
+		new_handler->set_window_id(p_window_id);
+		window_input_handlers.insert(p_window_id, new_handler);
+		return new_handler;
+	}
+	return *handler;
+}
 
 enum StartupStep {
 	STEP_TERMINATED = -1,
@@ -112,7 +130,12 @@ static void _terminate(JNIEnv *env, bool p_restart = false) {
 	memdelete(java_class_wrapper);
 	if (input_handler) {
 		delete input_handler;
+		input_handler = nullptr;
 	}
+	for (const KeyValue<int, AndroidInputHandler *> &E : window_input_handlers) {
+		delete E.value;
+	}
+	window_input_handlers.clear();
 	// Whether restarting is handled by 'Main::cleanup()'
 	bool restart_on_cleanup = false;
 	if (os_android) {
@@ -251,17 +274,21 @@ JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_resize(JNIEnv *env, j
 	if (os_android) {
 		os_android->set_display_size(Size2i(p_width, p_height));
 
-		// No need to reset the surface during startup
+		// Startup surface is consumed by the DisplayServer constructor during Main::setup2.
 		if (step.get() > STEP_SETUP) {
-			if (p_surface) {
-				ANativeWindow *native_window = ANativeWindow_fromSurface(env, p_surface);
-				os_android->set_native_window(native_window);
-			}
-
 			DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
 			ERR_FAIL_NULL(dsa);
-			dsa->reset_window();
-			dsa->notify_surface_changed(p_width, p_height);
+			if (p_surface) {
+				ANativeWindow *native_window = ANativeWindow_fromSurface(env, p_surface);
+				if (native_window) {
+					if (!dsa->is_surface_attached(DisplayServerEnums::MAIN_WINDOW_ID)) {
+						dsa->attach_surface(DisplayServerEnums::MAIN_WINDOW_ID, native_window, Size2i(p_width, p_height));
+					} else {
+						dsa->resize_surface(DisplayServerEnums::MAIN_WINDOW_ID, Size2i(p_width, p_height));
+					}
+					ANativeWindow_release(native_window);
+				}
+			}
 		}
 	}
 }
@@ -273,12 +300,74 @@ JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_newcontext(JNIEnv *en
 			if (p_surface) {
 				ANativeWindow *native_window = ANativeWindow_fromSurface(env, p_surface);
 				os_android->set_native_window(native_window);
+				ANativeWindow_release(native_window);
 			}
-		} else {
-			// Rendering context recreated because it was lost; restart app to let it reload everything
-			_terminate(env, true);
+		} else if (step.get() > STEP_SETUP) {
+			if (p_surface) {
+				// Surface recreated after the engine started (e.g. resume): re-attach the main window.
+				DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
+				if (dsa) {
+					ANativeWindow *native_window = ANativeWindow_fromSurface(env, p_surface);
+					if (native_window) {
+						dsa->attach_surface(DisplayServerEnums::MAIN_WINDOW_ID, native_window, dsa->window_get_size(DisplayServerEnums::MAIN_WINDOW_ID));
+						ANativeWindow_release(native_window);
+					}
+				}
+			} else {
+				// Rendering context lost with no surface: terminate so the app can restart cleanly.
+				_terminate(env, true);
+			}
 		}
 	}
+}
+
+JNIEXPORT jboolean JNICALL Java_org_godotengine_godot_GodotLib_attachSurface(JNIEnv *env, jclass clazz, jobject p_surface, jint p_window_id, jint p_width, jint p_height) {
+	if (!os_android || step.get() <= STEP_SETUP) {
+		return JNI_FALSE;
+	}
+	DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
+	ERR_FAIL_NULL_V(dsa, JNI_FALSE);
+
+	if (p_surface == nullptr) {
+		dsa->detach_surface((DisplayServerEnums::WindowID)p_window_id);
+		return JNI_TRUE;
+	}
+
+	ANativeWindow *native_window = ANativeWindow_fromSurface(env, p_surface);
+	ERR_FAIL_NULL_V(native_window, JNI_FALSE);
+	const Error err = dsa->attach_surface((DisplayServerEnums::WindowID)p_window_id, native_window, Size2i(p_width, p_height));
+	ANativeWindow_release(native_window);
+	return err == OK ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_resizeSurface(JNIEnv *env, jclass clazz, jint p_window_id, jint p_width, jint p_height) {
+	if (!os_android || step.get() <= STEP_SETUP) {
+		return;
+	}
+	if (DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton()) {
+		dsa->resize_surface((DisplayServerEnums::WindowID)p_window_id, Size2i(p_width, p_height));
+	}
+}
+
+JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_detachSurface(JNIEnv *env, jclass clazz, jint p_window_id) {
+	if (!os_android || step.get() <= STEP_SETUP) {
+		return;
+	}
+	if (DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton()) {
+		dsa->detach_surface((DisplayServerEnums::WindowID)p_window_id);
+	}
+}
+
+JNIEXPORT jint JNICALL Java_org_godotengine_godot_GodotLib_getBoundViewWindowId(JNIEnv *env, jclass clazz, jint p_client_id) {
+	if (!os_android) {
+		return -1;
+	}
+	DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
+	if (!dsa) {
+		return -1;
+	}
+	const DisplayServerEnums::WindowID window_id = dsa->get_window_id_for_client(p_client_id);
+	return window_id == DisplayServerEnums::INVALID_WINDOW_ID ? -1 : (jint)window_id;
 }
 
 JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_back(JNIEnv *env, jclass clazz) {
@@ -442,6 +531,31 @@ JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_dispatchTouchEvent(JN
 	}
 
 	input_handler->process_touch_event(ev, pointer, points, !p_long_press);
+}
+
+// Called on the UI thread. Routes touch events to the input handler of a specific window.
+JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_dispatchTouchEventForWindow(JNIEnv *env, jclass clazz, jint p_window_id, jint ev, jint pointer, jint pointer_count, jfloatArray position, jboolean p_double_tap, jboolean p_long_press) {
+	if (step.get() <= STEP_SETUP) {
+		return;
+	}
+
+	Vector<AndroidInputHandler::TouchPos> points;
+	for (int i = 0; i < pointer_count; i++) {
+		jfloat p[6];
+		env->GetFloatArrayRegion(position, i * 6, 6, p);
+		AndroidInputHandler::TouchPos tp;
+		tp.id = (int)p[0];
+		tp.pos = Point2(p[1], p[2]);
+		tp.pressure = p[3];
+		tp.tilt = Vector2(p[4], p[5]);
+		tp.double_tap = p_double_tap;
+		tp.long_press = p_long_press;
+		points.push_back(tp);
+	}
+
+	AndroidInputHandler *handler = get_input_handler_for_window(p_window_id);
+	ERR_FAIL_NULL(handler);
+	handler->process_touch_event(ev, pointer, points, !p_long_press);
 }
 
 // Called on the UI thread

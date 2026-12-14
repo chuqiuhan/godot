@@ -30,7 +30,11 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
+#include "core/templates/hash_map.h"
 #include "servers/display/display_server.h"
+
+#include <android/native_window.h>
 
 class InputEvent;
 class NativeMenu;
@@ -83,13 +87,59 @@ class DisplayServerAndroid : public DisplayServer {
 #endif
 	NativeMenu *native_menu = nullptr;
 
-	ObjectID window_attached_instance_id;
+	/** State of one platform window (main window or an extra view). */
+	struct WindowData {
+		DisplayServerEnums::WindowID id = DisplayServerEnums::INVALID_WINDOW_ID;
+		/** Strong reference for extra views; the main window reference is owned by OS_Android. */
+		ANativeWindow *native_window = nullptr;
+		Size2i size;
+		bool visible = true;
+		/** True while a Vulkan surface + swap chain exist for this window. */
+		bool surface_attached = false;
+		/** True when the window can be presented (attached surface and visible). */
+		bool can_draw = false;
+		DisplayServerEnums::VSyncMode vsync_mode = DisplayServerEnums::VSYNC_ENABLED;
+		/** 1 = render every frame, 2 = every 2nd frame, ... */
+		int render_interval = 1;
+		/** Bit mask indexed by DisplayServerEnums::WindowFlags. */
+		uint32_t flags = 0;
+		/** Extra view client id (reserved for the render service, -1 for the main window). */
+		int32_t client_id = -1;
+		ObjectID attached_instance_id;
+		Callable window_event_callback;
+		Callable input_event_callback;
+		Callable input_text_callback;
+		Callable rect_changed_callback;
+	};
 
-	Callable window_event_callback;
-	Callable input_event_callback;
-	Callable input_text_callback;
-	Callable rect_changed_callback;
+	HashMap<DisplayServerEnums::WindowID, WindowData> windows;
+	DisplayServerEnums::WindowID window_id_counter = DisplayServerEnums::MAIN_WINDOW_ID + 1;
+	DisplayServerEnums::WindowID focused_window = DisplayServerEnums::MAIN_WINDOW_ID;
+	/** True when the render service/multi-window mode is enabled (project setting + Vulkan). */
+	bool multiview_enabled = false;
+	/** Render service: logical client id -> native window id (guarded by client_windows_mutex). */
+	HashMap<int, DisplayServerEnums::WindowID> client_windows;
+	mutable Mutex client_windows_mutex;
 
+public:
+	bool has_window(DisplayServerEnums::WindowID p_window) const { return windows.has(p_window); }
+	bool is_surface_attached(DisplayServerEnums::WindowID p_window) const {
+		const WindowData *wd = windows.getptr(p_window);
+		return wd != nullptr && wd->surface_attached;
+	}
+
+	/** Creates the Vulkan surface and swap chain for `p_window` (idempotent). */
+	Error attach_surface(DisplayServerEnums::WindowID p_window, ANativeWindow *p_native, const Size2i &p_size);
+	/** Releases the swap chain/surface and the native window reference of `p_window`. */
+	void detach_surface(DisplayServerEnums::WindowID p_window);
+	/** Updates the window/surface size without recreating the surface. */
+	void resize_surface(DisplayServerEnums::WindowID p_window, const Size2i &p_size);
+	/** Sends a window event to a specific window's callback. */
+	void send_window_event(DisplayServerEnums::WindowID p_window, DisplayServerEnums::WindowEvent p_event, bool p_deferred = false) const;
+	/** Dispatches an input event to a specific window's callback. */
+	void send_input_event(DisplayServerEnums::WindowID p_window, const Ref<InputEvent> &p_event) const;
+
+private:
 	Callable system_theme_changed;
 	Callable hardware_keyboard_connection_changed;
 
@@ -182,6 +232,17 @@ public:
 
 	virtual Vector<DisplayServerEnums::WindowID> get_window_list() const override;
 	virtual DisplayServerEnums::WindowID get_window_at_screen_position(const Point2i &p_position) const override;
+
+	virtual DisplayServerEnums::WindowID create_sub_window(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Rect2i &p_rect = Rect2i(), bool p_exclusive = false, DisplayServerEnums::WindowID p_transient_parent = DisplayServerEnums::INVALID_WINDOW_ID) override;
+	virtual void show_window(DisplayServerEnums::WindowID p_id) override;
+	virtual void delete_sub_window(DisplayServerEnums::WindowID p_id) override;
+	virtual void window_set_mouse_passthrough(const Vector<Vector2> &p_region, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
+
+	virtual void bind_window_to_client(int p_client_id, DisplayServerEnums::WindowID p_window) override;
+	virtual DisplayServerEnums::WindowID get_window_id_for_client(int p_client_id) const override;
+
+	virtual void window_set_render_interval(int p_interval, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
+	virtual int window_get_render_interval(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
 
 	virtual int64_t window_get_native_handle(DisplayServerEnums::HandleType p_handle_type, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
 

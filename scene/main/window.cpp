@@ -1533,6 +1533,24 @@ bool Window::get_force_native() const {
 	return force_native;
 }
 
+void Window::bind_to_client(int p_client_id) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_COND_MSG(window_id == DisplayServerEnums::INVALID_WINDOW_ID, "bind_to_client requires a native window (set force_native and show the window first).");
+	DisplayServer::get_singleton()->bind_window_to_client(p_client_id, window_id);
+}
+
+void Window::set_render_interval(int p_interval) {
+	ERR_MAIN_THREAD_GUARD;
+	render_interval = CLAMP(p_interval, 1, 8);
+	if (window_id != DisplayServerEnums::INVALID_WINDOW_ID) {
+		DisplayServer::get_singleton()->window_set_render_interval(render_interval, window_id);
+	}
+}
+
+int Window::get_render_interval() const {
+	return render_interval;
+}
+
 Viewport *Window::get_embedder() const {
 	ERR_READ_THREAD_GUARD_V(nullptr);
 	if (force_native && DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_SUBWINDOWS) && !is_in_edited_scene_root()) {
@@ -3579,6 +3597,9 @@ void Window::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_force_native", "force_native"), &Window::set_force_native);
 	ClassDB::bind_method(D_METHOD("get_force_native"), &Window::get_force_native);
+	ClassDB::bind_method(D_METHOD("bind_to_client", "client_id"), &Window::bind_to_client);
+	ClassDB::bind_method(D_METHOD("set_render_interval", "interval"), &Window::set_render_interval);
+	ClassDB::bind_method(D_METHOD("get_render_interval"), &Window::get_render_interval);
 
 	ClassDB::bind_method(D_METHOD("set_content_scale_size", "size"), &Window::set_content_scale_size);
 	ClassDB::bind_method(D_METHOD("get_content_scale_size"), &Window::get_content_scale_size);
@@ -3729,6 +3750,7 @@ void Window::_bind_methods() {
 	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "maximize_disabled"), "set_flag", "get_flag", FLAG_MAXIMIZE_DISABLED);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fullscreen_shortcut_enabled"), "set_fullscreen_shortcut_enabled", "is_fullscreen_shortcut_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "force_native"), "set_force_native", "get_force_native");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "render_interval", PROPERTY_HINT_RANGE, "1,8,1"), "set_render_interval", "get_render_interval");
 
 	ADD_GROUP("Limits", "");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2I, "min_size", PROPERTY_HINT_NONE, "suffix:px"), "set_min_size", "get_min_size");

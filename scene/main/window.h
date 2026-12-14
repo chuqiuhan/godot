@@ -135,6 +135,7 @@ private:
 	bool focused = false;
 	WindowInitialPosition initial_position = WINDOW_INITIAL_POSITION_ABSOLUTE;
 	bool force_native = false;
+	int render_interval = 1;
 
 	mutable bool hdr_output_requested = false;
 
@@ -323,6 +324,13 @@ public:
 
 	void set_force_native(bool p_force_native);
 	bool get_force_native() const;
+
+	/** Render service: binds this native window to a logical client id (Android multi-view). */
+	void bind_to_client(int p_client_id);
+
+	/** Render service: 1 = every frame, 2 = every 2nd frame, ... (1..8). */
+	void set_render_interval(int p_interval);
+	int get_render_interval() const;
 
 	void set_current_screen(int p_screen);
 	int get_current_screen() const;

@@ -1791,6 +1791,11 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF_BASIC("display/window/hdr/request_hdr_output", false);
 
 	GLOBAL_DEF("display/window/energy_saving/keep_screen_on", true);
+
+	// Render service / multi-window mode (Android, Vulkan only). When enabled, the engine can
+	// boot without a surface and extra windows can be attached later.
+	GLOBAL_DEF_BASIC("render_service/enabled", false);
+	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "render_service/idle_fps", PROPERTY_HINT_RANGE, "1,60,1"), 15);
 	GLOBAL_DEF("animation/warnings/check_invalid_skeleton_modifier_node_paths", true);
 	GLOBAL_DEF("animation/warnings/check_invalid_track_paths", true);
 	GLOBAL_DEF("animation/warnings/check_angle_interpolation_type_conflicting", true);

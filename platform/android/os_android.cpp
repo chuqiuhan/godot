@@ -42,6 +42,7 @@
 #endif
 
 #include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/extension/gdextension_manager.h"
 #include "core/input/input.h"
 #include "core/io/xml_parser.h"
@@ -392,6 +393,22 @@ bool OS_Android::main_loop_iterate(bool *r_should_swap_buffers) {
 
 	uint64_t current_frames_drawn = Engine::get_singleton()->get_frames_drawn();
 	bool exit = Main::iteration();
+
+	// Render service / surface-less boot: when no window can draw (no surface attached yet,
+	// or every view is hidden), throttle the loop to `render_service/idle_fps` to save power.
+	// Physics/timers still use real time; Godot catches up with fixed steps.
+	static uint64_t last_idle_frame_usec = 0;
+	const bool throttle_when_idle = bool(GLOBAL_GET("render_service/enabled")) && !dsa->can_any_window_draw();
+	if (throttle_when_idle) {
+		const int idle_fps = CLAMP(int(GLOBAL_GET("render_service/idle_fps")), 1, 240);
+		const uint64_t frame_usec = 1000000ULL / (uint64_t)idle_fps;
+		const uint64_t now = OS::get_singleton()->get_ticks_usec();
+		const uint64_t elapsed = now - last_idle_frame_usec;
+		if (elapsed < frame_usec) {
+			OS::get_singleton()->delay_usec((uint32_t)(frame_usec - elapsed));
+		}
+	}
+	last_idle_frame_usec = OS::get_singleton()->get_ticks_usec();
 
 	if (r_should_swap_buffers) {
 		*r_should_swap_buffers = !is_in_low_processor_usage_mode() ||
@@ -845,7 +862,16 @@ void OS_Android::set_opengl_extensions(const char *p_gl_extensions) {
 
 void OS_Android::set_native_window(ANativeWindow *p_native_window) {
 #if defined(VULKAN_ENABLED)
+	if (native_window == p_native_window) {
+		return;
+	}
+	if (native_window != nullptr) {
+		ANativeWindow_release(native_window);
+	}
 	native_window = p_native_window;
+	if (native_window != nullptr) {
+		ANativeWindow_acquire(native_window);
+	}
 #endif
 }
 

@@ -882,6 +882,18 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 			continue; //should not draw
 		}
 
+		if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID &&
+				!DisplayServer::get_singleton()->window_can_draw(vp->viewport_to_screen)) {
+			continue; // No surface / minimized: keep the last presented frame, skip rendering and blitting.
+		}
+
+		if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID) {
+			const int render_interval = DisplayServer::get_singleton()->window_get_render_interval(vp->viewport_to_screen);
+			if (render_interval > 1 && (draw_viewports_pass % render_interval) != 0) {
+				continue; // Per-view FPS throttle: keep the previous frame.
+			}
+		}
+
 		RENDER_TIMESTAMP("> Render Viewport " + itos(i));
 
 		RSG::texture_storage->render_target_set_as_unused(vp->render_target);

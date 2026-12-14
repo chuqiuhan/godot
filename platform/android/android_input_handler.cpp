@@ -152,6 +152,7 @@ void AndroidInputHandler::_parse_all_touch(bool p_pressed, bool p_canceled) {
 		for (int i = 0; i < touch.size(); i++) {
 			Ref<InputEventScreenTouch> ev;
 			ev.instantiate();
+			ev->set_window_id(window_id);
 			ev->set_index(touch[i].id);
 			ev->set_pressed(p_pressed);
 			ev->set_canceled(p_canceled);
@@ -215,6 +216,7 @@ void AndroidInputHandler::process_touch_event(int p_event, int p_pointer, const 
 
 				Ref<InputEventScreenDrag> ev;
 				ev.instantiate();
+				ev->set_window_id(window_id);
 				ev->set_index(touch[i].id);
 				ev->set_position(p_points[idx].pos);
 				ev->set_relative(p_points[idx].pos - touch[i].pos);
@@ -241,6 +243,7 @@ void AndroidInputHandler::process_touch_event(int p_event, int p_pointer, const 
 					Ref<InputEventScreenTouch> ev;
 					ev.instantiate();
 
+					ev->set_window_id(window_id);
 					ev->set_index(tp.id);
 					ev->set_pressed(true);
 					ev->set_position(tp.pos);
@@ -255,6 +258,7 @@ void AndroidInputHandler::process_touch_event(int p_event, int p_pointer, const 
 				if (touch[i].id == p_pointer) {
 					Ref<InputEventScreenTouch> ev;
 					ev.instantiate();
+					ev->set_window_id(window_id);
 					ev->set_index(touch[i].id);
 					ev->set_pressed(false);
 					ev->set_position(touch[i].pos);

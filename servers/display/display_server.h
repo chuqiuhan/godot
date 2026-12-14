@@ -402,6 +402,15 @@ public:
 
 	virtual void window_set_mouse_passthrough(const Vector<Vector2> &p_region, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID);
 
+	/** Render service: per-window render interval (1 = every frame, 2 = every 2nd frame, ...). */
+	virtual void window_set_render_interval(int p_interval, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) {}
+	virtual int window_get_render_interval(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const { return 1; }
+
+	/** Render service: associates a logical client id with a native window (Android multi-view). */
+	virtual void bind_window_to_client(int p_client_id, DisplayServerEnums::WindowID p_window) {}
+	/** Render service: returns the window bound to a client id, or INVALID_WINDOW_ID. */
+	virtual DisplayServerEnums::WindowID get_window_id_for_client(int p_client_id) const { return DisplayServerEnums::INVALID_WINDOW_ID; }
+
 	virtual int window_get_current_screen(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const = 0;
 	virtual void window_set_current_screen(int p_screen, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) = 0;
 
