@@ -105,6 +105,8 @@ open class GodotService : Service() {
 		const val KEY_KEY_LABEL = "keyLabel"
 		const val KEY_KEY_PRESSED = "keyPressed"
 		const val KEY_KEY_ECHO = "keyEcho"
+		const val KEY_PROTOBUF_KEY = "protobufKey"
+		const val KEY_PROTOBUF_DATA = "protobufData"
 
 		// Set of commands from the client to the service
 		const val MSG_INIT_ENGINE = 0
@@ -121,6 +123,8 @@ open class GodotService : Service() {
 
 		@RequiresApi(Build.VERSION_CODES.R)
 		const val MSG_WRAP_ENGINE_WITH_SCVH = MSG_SEND_KEY + 1
+		const val MSG_SEND_PROTOBUF = MSG_WRAP_ENGINE_WITH_SCVH + 1
+		const val MSG_PROTOBUF_PUSH = MSG_SEND_PROTOBUF + 1
 
 		// Set of commands from the service to the client
 		const val MSG_ENGINE_ERROR = 100
@@ -214,6 +218,18 @@ open class GodotService : Service() {
 				})
 			} catch (e: RemoteException) {
 				Log.e(TAG, "Unable to send view status", e)
+			}
+		}
+
+		fun onProtobuf(key: String, payload: ByteArray) {
+			try {
+				replyTo.send(Message.obtain().apply {
+					what = MSG_PROTOBUF_PUSH
+					data.putString(KEY_PROTOBUF_KEY, key)
+					data.putByteArray(KEY_PROTOBUF_DATA, payload)
+				})
+			} catch (e: RemoteException) {
+				Log.e(TAG, "Unable to push protobuf data", e)
 			}
 		}
 	}
@@ -313,6 +329,13 @@ open class GodotService : Service() {
 						msg.data.getBoolean(KEY_KEY_PRESSED),
 						msg.data.getBoolean(KEY_KEY_ECHO),
 					)
+
+					MSG_SEND_PROTOBUF -> {
+						val key = msg.data.getString(KEY_PROTOBUF_KEY) ?: ""
+						val data = msg.data.getByteArray(KEY_PROTOBUF_DATA) ?: ByteArray(0)
+						Log.d(TAG, "Protobuf from client key=$key bytes=${data.size}")
+						HmiBinderBridge.push(key, data)
+					}
 
 					MSG_WRAP_ENGINE_WITH_SCVH -> {
 						if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -452,6 +475,10 @@ open class GodotService : Service() {
 		listeners.values.toList().forEach { it.onEngineRestartRequested() }
 	}
 
+	private fun broadcastProtobuf(key: String, data: ByteArray) {
+		listeners.values.toList().forEach { it.onProtobuf(key, data) }
+	}
+
 	// Render-service view states, keyed by logical client id (multiple surfaces per client).
 	private data class ViewState(
 		val clientId: Int,
@@ -466,6 +493,9 @@ open class GodotService : Service() {
 		Log.d(TAG, "OnCreate")
 		super.onCreate()
 		startRenderServiceForeground()
+		HmiBinderBridge.setSender { key, data ->
+			handler.post { broadcastProtobuf(key, data) }
+		}
 	}
 
 	private fun startRenderServiceForeground() {

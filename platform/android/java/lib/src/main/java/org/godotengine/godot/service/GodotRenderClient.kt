@@ -70,6 +70,7 @@ class GodotRenderClient(private val context: Context, private val serviceCompone
 		fun onEngineStatus(status: EngineStatus, extras: Bundle?) {}
 		fun onViewStatus(status: ViewStatus, clientId: Int, windowId: Int) {}
 		fun onEngineError(error: EngineError) {}
+		fun onProtobuf(key: String, data: ByteArray) {}
 	}
 
 	private var listener: Listener? = null
@@ -109,6 +110,12 @@ class GodotRenderClient(private val context: Context, private val serviceCompone
 					} catch (e: IllegalArgumentException) {
 						Log.w(TAG, "Unknown view status $status")
 					}
+				}
+
+				GodotService.MSG_PROTOBUF_PUSH -> {
+					val key = msg.data.getString(GodotService.KEY_PROTOBUF_KEY) ?: return
+					val data = msg.data.getByteArray(GodotService.KEY_PROTOBUF_DATA) ?: ByteArray(0)
+					listener?.onProtobuf(key, data)
 				}
 
 				else -> super.handleMessage(msg)
@@ -244,6 +251,17 @@ class GodotRenderClient(private val context: Context, private val serviceCompone
 			data.putInt(GodotService.KEY_KEY_LABEL, keyLabel)
 			data.putBoolean(GodotService.KEY_KEY_PRESSED, pressed)
 			data.putBoolean(GodotService.KEY_KEY_ECHO, echo)
+		}
+	}
+
+	/**
+	 * Sends an HMI protobuf payload to the render-service engine over Binder.
+	 * [payload] is the serialized protobuf message bytes (for example ProtoCanSignalData).
+	 */
+	fun sendProtobuf(eventName: String, payload: ByteArray) {
+		send(GodotService.MSG_SEND_PROTOBUF) { data ->
+			data.putString(GodotService.KEY_PROTOBUF_KEY, eventName)
+			data.putByteArray(GodotService.KEY_PROTOBUF_DATA, payload)
 		}
 	}
 }
