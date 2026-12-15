@@ -1,3 +1,8 @@
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
 plugins {
     id 'com.android.library'
     id 'org.jetbrains.kotlin.android'
@@ -178,6 +183,60 @@ android {
         singleVariant("editorRelease") {
             withSourcesJar()
             withJavadocJar()
+        }
+    }
+}
+
+// Engine-only AARs for native Android embedding: no GodotService/Binder client classes.
+// The custom JNI entry points and GodotDirectRenderHost remain in classes.jar.
+def stripServiceClasses = { File sourceAar, File destinationAar ->
+    def servicePrefix = "org/godotengine/godot/service/"
+    destinationAar.parentFile.mkdirs()
+    new ZipFile(sourceAar).withCloseable { zip ->
+        new ZipOutputStream(new FileOutputStream(destinationAar)).withCloseable { out ->
+            zip.entries().each { entry ->
+                if (entry.name == "classes.jar") {
+                    def strippedJar = new ByteArrayOutputStream()
+                    new ZipOutputStream(strippedJar).withCloseable { jarOut ->
+                        new ZipInputStream(new ByteArrayInputStream(zip.getInputStream(entry).bytes)).withCloseable { jarIn ->
+                            def jarEntry
+                            while ((jarEntry = jarIn.nextEntry) != null) {
+                                if (jarEntry.name.startsWith(servicePrefix)) {
+                                    continue
+                                }
+                                jarOut.putNextEntry(new ZipEntry(jarEntry.name))
+                                jarOut.write(jarIn.readAllBytes())
+                                jarOut.closeEntry()
+                            }
+                        }
+                    }
+                    out.putNextEntry(new ZipEntry(entry.name))
+                    out.write(strippedJar.toByteArray())
+                    out.closeEntry()
+                } else {
+                    out.putNextEntry(new ZipEntry(entry.name))
+                    out.write(zip.getInputStream(entry).bytes)
+                    out.closeEntry()
+                }
+            }
+        }
+    }
+}
+
+tasks.register("assembleEngineAar") {
+    group = "build"
+    description = "Assemble engine AARs with render-service classes stripped."
+    dependsOn "assembleTemplateDebug", "assembleTemplateRelease"
+    doLast {
+        def outputDir = file("$buildDir/outputs/engine-aar")
+        ["debug", "release"].each { variant ->
+            def source = file("$buildDir/outputs/aar/godot-lib.template_${variant}.aar")
+            if (!source.exists()) {
+                throw new GradleException("Engine template AAR not found: $source")
+            }
+            def destination = new File(outputDir, "godot-lib.template_${variant}.aar")
+            stripServiceClasses(source, destination)
+            logger.lifecycle("Engine AAR: $destination")
         }
     }
 }
