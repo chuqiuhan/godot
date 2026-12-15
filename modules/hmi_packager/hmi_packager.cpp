@@ -179,8 +179,6 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	const bool render_service_mode = p_options.package_mode == HmiPackageMode::RenderService;
 	const bool engine_aar_mode = p_options.package_mode == HmiPackageMode::EngineAar;
 	const bool normal_mode = p_options.package_mode == HmiPackageMode::Normal;
-	const bool build_client = render_service_mode;
-	const bool build_aar = render_service_mode;
 	const bool build_engine_aar = engine_aar_mode;
 	const bool build_service = render_service_mode;
 	const bool build_csharp_content = engine_aar_mode;
@@ -189,6 +187,12 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	const String android_dir = path_join(project_dir, "client/android");
 	const String engine_java_dir = path_join(engine_dir, "platform/android/java");
 	const String client_wrapper = path_join(android_dir, is_windows() ? "gradlew.bat" : "gradlew");
+	const bool has_client_wrapper = FileAccess::exists(client_wrapper);
+	const bool has_client_sdk = DirAccess::dir_exists_absolute(path_join(android_dir, "hmi-client-sdk"));
+	const bool has_client_app = DirAccess::dir_exists_absolute(path_join(android_dir, "app"));
+	const bool has_client_projects = has_client_wrapper && has_client_sdk && has_client_app;
+	const bool build_aar = render_service_mode && has_client_projects;
+	const bool build_client = build_aar;
 	const String engine_wrapper = path_join(engine_java_dir, is_windows() ? "gradlew.bat" : "gradlew");
 	const String engine_gradle_args_prefix = "--no-daemon --console=plain";
 
@@ -223,12 +227,29 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	DirAccess::make_dir_recursive_absolute(service_dir);
 	DirAccess::make_dir_recursive_absolute(normal_dir);
 
+	// Optional client/SDK: Render Service can still produce the service APK without a client project.
+	if (render_service_mode && !build_aar) {
+		if (!has_client_wrapper) {
+			append_log(r_log, "[HMI] client/android Gradle wrapper not found; skipping client SDK and A/B APKs");
+		} else if (!has_client_sdk) {
+			append_log(r_log, "[HMI] client/android/hmi-client-sdk not found; skipping client SDK and A/B APKs");
+		} else if (!has_client_app) {
+			append_log(r_log, "[HMI] client/android/app not found; skipping client SDK and A/B APKs");
+		}
+	}
+
 	// 1. Protobuf generation (optional if protoc is unavailable).
 	if (!proto_dir.is_empty() && DirAccess::dir_exists_absolute(proto_dir)) {
 		Vector<String> protos;
 		scan_protos(proto_dir, "", protos);
 		if (!protos.is_empty() && FileAccess::exists(protoc)) {
-			List<String> args = make_args({ "--proto_path=" + proto_dir, "--csharp_out=" + proto_dir, "--java_out=" + java_out });
+			const bool generate_java = DirAccess::dir_exists_absolute(java_out);
+			List<String> args = make_args({ "--proto_path=" + proto_dir, "--csharp_out=" + proto_dir });
+			if (generate_java) {
+				args.push_back("--java_out=" + java_out);
+			} else {
+				append_log(r_log, "[HMI] client/android/hmi-client-sdk Java output not found; skipping Java protobuf generation");
+			}
 			for (const String &proto : protos) {
 				args.push_back(proto);
 			}
