@@ -493,6 +493,17 @@ namespace GodotTools
                 }
             }
 
+            // Headless export still needs the export plugin (dotnet publish + assembly
+            // injection), but it cannot construct editor docks, timers, or dialogs.
+            if (DisplayServer.GetName() == "headless")
+            {
+                var headlessExportPlugin = new ExportPlugin();
+                AddExportPlugin(headlessExportPlugin);
+                _exportPluginWeak = WeakRef(headlessExportPlugin);
+                BuildManager.Initialize();
+                return;
+            }
+
             var editorBaseControl = EditorInterface.Singleton.GetBaseControl();
 
             _editorSettings = EditorInterface.Singleton.GetEditorSettings();
@@ -651,7 +662,8 @@ namespace GodotTools
         {
             base._DisablePlugin();
 
-            _editorSettings.SettingsChanged -= OnSettingsChanged;
+            if (_editorSettings != null)
+                _editorSettings.SettingsChanged -= OnSettingsChanged;
         }
 
         public override void _ExitTree()

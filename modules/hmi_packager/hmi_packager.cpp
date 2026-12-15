@@ -297,7 +297,7 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	// 3d. C# content AAR.
 	if (build_csharp_content && has_csharp) {
 		String temp_apk = path_join(engine_aar_dir, "_csharp_export.apk");
-		List<String> export_args = make_args({ "--path", project_dir, export_flag, "Android", temp_apk });
+		List<String> export_args = make_args({ "--headless", "--path", project_dir, export_flag, "Android", temp_apk });
 		if (!run_process(editor_exe, export_args, project_dir, r_log, "C# Android export")) {
 			return 1;
 		}
@@ -330,7 +330,7 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	// 4. Service APK.
 	if (build_service) {
 		String apk = path_join(service_dir, "HmiGodotTemplate-" + mode + ".apk");
-		List<String> args = make_args({ "--path", project_dir, export_flag, "Android", apk });
+		List<String> args = make_args({ "--headless", "--path", project_dir, export_flag, "Android", apk });
 		if (!run_process(editor_exe, args, project_dir, r_log, "Service Android export")) {
 			return 1;
 		}
@@ -347,7 +347,7 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	// 4b. Normal standalone APK (no render service, no engine AAR).
 	if (build_normal) {
 		String apk = path_join(normal_dir, "HmiGodotTemplate-normal.apk");
-		List<String> args = make_args({ "--path", project_dir, export_flag, "Android", apk });
+		List<String> args = make_args({ "--headless", "--path", project_dir, export_flag, "Android", apk });
 		if (!run_process(editor_exe, args, project_dir, r_log, "Normal Android export")) {
 			return 1;
 		}
