@@ -194,7 +194,7 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 
 	String proto_dir = path_join(project_dir, "proto");
 	String java_out = path_join(project_dir, "client/android/hmi-client-sdk/src/main/java");
-	String protoc = is_windows() ? path_join(project_dir, "tools/protoc.exe") : path_join(project_dir, "tools/protoc");
+	String protoc = is_windows() ? path_join(project_dir, "addons/protobuf_gen/protoc.exe") : path_join(project_dir, "addons/protobuf_gen/protoc");
 	const String csproj = first_csproj(project_dir);
 	const bool has_csharp = !csproj.is_empty();
 	const String stamp = make_stamp();
