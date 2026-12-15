@@ -198,7 +198,8 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	const String csproj = first_csproj(project_dir);
 	const bool has_csharp = !csproj.is_empty();
 	const String stamp = make_stamp();
-	const String bundle = path_join(path_join(path_join(project_dir, "outputs"), mode), stamp);
+	const String output_root = p_options.output_dir.is_empty() ? path_join(project_dir, "outputs") : p_options.output_dir;
+	const String bundle = path_join(path_join(output_root, mode), stamp);
 	const String service_dir = path_join(bundle, "service");
 	const String client_dir = path_join(bundle, "client");
 	const String aar_dir = path_join(bundle, "aar");

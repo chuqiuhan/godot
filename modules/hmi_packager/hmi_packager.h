@@ -10,6 +10,7 @@ enum class HmiPackageMode {
 
 struct HmiPackageOptions {
 	String mode = "debug";
+	String output_dir;
 	HmiPackageMode package_mode = HmiPackageMode::RenderService;
 };
 

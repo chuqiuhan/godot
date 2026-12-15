@@ -78,6 +78,12 @@
 #include "servers/movie_writer/movie_writer.h"
 #include "servers/register_server_types.h"
 #include "servers/rendering/rendering_device.h"
+
+#ifdef TOOLS_ENABLED
+#ifdef MODULE_HMI_PACKAGER_ENABLED
+#include "modules/hmi_packager/hmi_packager.h"
+#endif
+#endif
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
 #include "servers/text/text_server.h"
@@ -209,6 +215,14 @@ static String accessibility_driver_name;
 static bool accessibility_mode_set = false;
 static bool single_window = false;
 static bool editor = false;
+#ifdef TOOLS_ENABLED
+#ifdef MODULE_HMI_PACKAGER_ENABLED
+static bool hmi_package_requested = false;
+static String hmi_package_build_mode;
+static String hmi_package_mode_override;
+static String hmi_package_output_override;
+#endif
+#endif
 static bool project_manager = false;
 static bool cmdline_tool = false;
 static String locale;
@@ -4002,7 +4016,7 @@ void Main::setup_boot_logo() {
 				}
 			}
 		} else {
-			// Create a 1×1 transparent image. This will effectively hide the splash image.
+			// Create a 1ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â1 transparent image. This will effectively hide the splash image.
 			boot_logo.instantiate();
 			boot_logo->initialize_data(1, 1, false, Image::FORMAT_RGBA8);
 			boot_logo->set_pixel(0, 0, Color(0, 0, 0, 0));
@@ -4197,6 +4211,15 @@ int Main::start() {
 				export_patch = true;
 			} else if (E->get() == "--patches") {
 				patches = E->next()->get().split(",", false);
+			} else if (E->get() == "--hmi-package") {
+				ERR_FAIL_COND_V_MSG(!editor && !found_project, EXIT_FAILURE, "Please provide a valid project path when packaging, aborting.");
+				editor = true; // needs editor executable (can be headless)
+				hmi_package_requested = true;
+				hmi_package_build_mode = E->next()->get();
+			} else if (E->get() == "--hmi-package-mode") {
+				hmi_package_mode_override = E->next()->get();
+			} else if (E->get() == "--hmi-package-output") {
+				hmi_package_output_override = E->next()->get();
 #endif
 			} else {
 				// The parameter does not match anything known, don't skip the next argument
@@ -4643,6 +4666,29 @@ int Main::start() {
 			return EXIT_SUCCESS;
 		}
 #endif // MODULE_GDSCRIPT_ENABLED
+
+#ifdef TOOLS_ENABLED
+#ifdef MODULE_HMI_PACKAGER_ENABLED
+		if (hmi_package_requested) {
+			HmiPackageOptions options;
+			options.mode = hmi_package_build_mode == "release" ? "release" : "debug";
+			options.output_dir = hmi_package_output_override;
+			String package_mode = hmi_package_mode_override;
+			if (package_mode.is_empty() || package_mode == "auto") {
+				int mode_value = ProjectSettings::get_singleton()->get_setting("hmi_packager/mode", 0);
+				package_mode = mode_value == 1 ? "engine_aar" : (mode_value == 2 ? "normal" : "render_service");
+			}
+			options.package_mode = package_mode == "engine_aar" ? HmiPackageMode::EngineAar : (package_mode == "normal" ? HmiPackageMode::Normal : HmiPackageMode::RenderService);
+			String log;
+			int result = HmiPackager::run(options, log);
+			if (!log.is_empty()) {
+				print_line(log);
+			}
+			sml->quit(result == 0 ? EXIT_SUCCESS : EXIT_FAILURE);
+			return EXIT_SUCCESS;
+		}
+#endif
+#endif
 
 		EditorNode *editor_node = nullptr;
 		if (editor) {
