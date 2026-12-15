@@ -46,12 +46,8 @@ void HmiPackagerPlugin::_thread_callback(void *p_user) {
 void HmiPackagerPlugin::_run_package_thread() {
 	HmiPackageOptions options;
 	options.mode = _requested_mode;
-	const bool engine_aar_mode = ProjectSettings::get_singleton()->get_setting("engine_aar/enabled", false);
-	options.build_engine_aar = engine_aar_mode;
-	options.build_client = !engine_aar_mode;
-	options.build_aar = !engine_aar_mode;
-	options.build_service = !engine_aar_mode;
-	options.build_csharp_content = engine_aar_mode;
+	const int package_mode = ProjectSettings::get_singleton()->get_setting("package/mode", 0);
+	options.package_mode = package_mode == 1 ? HmiPackageMode::EngineAar : HmiPackageMode::RenderService;
 
 	String log;
 	int result = HmiPackager::run(options, log);

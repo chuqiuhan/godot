@@ -151,7 +151,7 @@ String make_stamp() {
 
 int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	const String project_dir = ProjectSettings::get_singleton()->globalize_path("res://").simplify_path();
-	const String engine_dir_setting = ProjectSettings::get_singleton()->get_setting("engine_aar/engine_dir", "").operator String();
+	const String engine_dir_setting = ProjectSettings::get_singleton()->get_setting("package/engine_dir", "").operator String();
 	String engine_dir = engine_dir_setting.strip_edges();
 	if (engine_dir.is_empty()) {
 		engine_dir = OS::get_singleton()->get_environment("GODOT_ENGINE_DIR").strip_edges();
@@ -162,6 +162,12 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	engine_dir = engine_dir.simplify_path();
 	const String editor_exe = OS::get_singleton()->get_executable_path();
 	const String mode = p_options.mode == "release" ? "release" : "debug";
+	const bool engine_aar_mode = p_options.package_mode == HmiPackageMode::EngineAar;
+	const bool build_client = !engine_aar_mode;
+	const bool build_aar = !engine_aar_mode;
+	const bool build_engine_aar = engine_aar_mode;
+	const bool build_service = !engine_aar_mode;
+	const bool build_csharp_content = engine_aar_mode;
 	const String export_flag = mode == "release" ? "--export-release" : "--export-debug";
 	const String android_dir = path_join(project_dir, "client/android");
 	const String engine_java_dir = path_join(engine_dir, "platform/android/java");
@@ -186,9 +192,9 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	append_log(r_log, vformat("[HMI] engine=%s", engine_dir));
 	append_log(r_log, vformat("[HMI] mode=%s bundle=%s", mode, bundle));
 	append_log(r_log, vformat("[HMI] client=%s sdk_aar=%s engine_aar=%s service=%s csharp=%s",
-			p_options.build_client ? "yes" : "no", p_options.build_aar ? "yes" : "no",
-			p_options.build_engine_aar ? "yes" : "no", p_options.build_service ? "yes" : "no",
-			p_options.build_csharp_content ? "yes" : "no"));
+			build_client ? "yes" : "no", build_aar ? "yes" : "no",
+			build_engine_aar ? "yes" : "no", build_service ? "yes" : "no",
+			build_csharp_content ? "yes" : "no"));
 
 	if (!FileAccess::exists(editor_exe)) {
 		append_log(r_log, vformat("[ERROR] editor executable not found: %s", editor_exe));
@@ -224,7 +230,7 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	}
 
 	// 3. Client SDK AAR.
-	if (p_options.build_aar) {
+	if (build_aar) {
 		List<String> args = make_args({ "syncClientAar", "--no-daemon", "--console=plain" });
 		if (!run_gradle(client_wrapper, args, android_dir, r_log, "client SDK AAR")) {
 			return 1;
@@ -236,7 +242,7 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	}
 
 	// 3b. Client A/B APKs.
-	if (p_options.build_client) {
+	if (build_client) {
 		List<String> args;
 		args.push_back(mode == "release" ? ":app:assembleARelease" : ":app:assembleADebug");
 		args.push_back(mode == "release" ? ":app:assembleBRelease" : ":app:assembleBDebug");
@@ -254,7 +260,7 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	}
 
 	// 3c. Engine AARs.
-	if (p_options.build_engine_aar) {
+	if (build_engine_aar) {
 		List<String> args = make_args({ ":lib:assembleEngineAar", "--no-daemon", "--console=plain" });
 		if (!run_gradle(engine_wrapper, args, engine_java_dir, r_log, "engine AAR")) {
 			return 1;
@@ -269,7 +275,7 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	}
 
 	// 3d. C# content AAR.
-	if (p_options.build_csharp_content && has_csharp) {
+	if (build_csharp_content && has_csharp) {
 		String temp_apk = path_join(engine_aar_dir, "_csharp_export.apk");
 		List<String> export_args = make_args({ "--path", project_dir, export_flag, "Android", temp_apk });
 		if (!run_process(editor_exe, export_args, project_dir, r_log, "C# Android export")) {
@@ -302,7 +308,7 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	}
 
 	// 4. Service APK.
-	if (p_options.build_service) {
+	if (build_service) {
 		String apk = path_join(service_dir, "HmiGodotTemplate-" + mode + ".apk");
 		List<String> args = make_args({ "--path", project_dir, export_flag, "Android", apk });
 		if (!run_process(editor_exe, args, project_dir, r_log, "Service Android export")) {
@@ -322,11 +328,12 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	String manifest = "{\n";
 	manifest += vformat("  \"project\": \"%s\",\n", project_dir.replace("\\", "\\\\").replace("\"", "\\\""));
 	manifest += vformat("  \"build_mode\": \"%s\",\n", mode);
-	manifest += vformat("  \"client_built\": %s,\n", p_options.build_client ? "true" : "false");
-	manifest += vformat("  \"aar_built\": %s,\n", p_options.build_aar ? "true" : "false");
-	manifest += vformat("  \"engine_aar_built\": %s,\n", p_options.build_engine_aar ? "true" : "false");
-	manifest += vformat("  \"service_built\": %s,\n", p_options.build_service ? "true" : "false");
-	manifest += vformat("  \"csharp_content_built\": %s,\n", (p_options.build_csharp_content && has_csharp) ? "true" : "false");
+	manifest += vformat("  \"package_mode\": \"%s\",\n", engine_aar_mode ? "engine_aar" : "render_service");
+	manifest += vformat("  \"client_built\": %s,\n", build_client ? "true" : "false");
+	manifest += vformat("  \"aar_built\": %s,\n", build_aar ? "true" : "false");
+	manifest += vformat("  \"engine_aar_built\": %s,\n", build_engine_aar ? "true" : "false");
+	manifest += vformat("  \"service_built\": %s,\n", build_service ? "true" : "false");
+	manifest += vformat("  \"csharp_content_built\": %s,\n", (build_csharp_content && has_csharp) ? "true" : "false");
 	manifest += vformat("  \"timestamp\": \"%s\",\n", stamp);
 	manifest += vformat("  \"engine_aar_debug\": \"%s\",\n", path_join(engine_aar_dir, "godot-lib.template_debug.aar").replace("\\", "\\\\").replace("\"", "\\\""));
 	manifest += vformat("  \"engine_aar_release\": \"%s\",\n", path_join(engine_aar_dir, "godot-lib.template_release.aar").replace("\\", "\\\\").replace("\"", "\\\""));

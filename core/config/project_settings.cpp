@@ -1762,7 +1762,7 @@ ProjectSettings::ProjectSettings() {
 	// The default window size is tuned to:
 	// - Have a 16:9 aspect ratio,
 	// - Have both dimensions divisible by 8 to better play along with video recording,
-	// - Be displayable correctly in windowed mode on a 1366×768 display (tested on Windows 10 with default settings).
+	// - Be displayable correctly in windowed mode on a 1366Ã—768 display (tested on Windows 10 with default settings).
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "display/window/size/viewport_width", PROPERTY_HINT_RANGE, "1,7680,1,or_greater"), 1152); // 8K resolution
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "display/window/size/viewport_height", PROPERTY_HINT_RANGE, "1,4320,1,or_greater"), 648); // 8K resolution
 
@@ -1796,11 +1796,11 @@ ProjectSettings::ProjectSettings() {
 	// boot without a surface and extra windows can be attached later.
 	GLOBAL_DEF_BASIC("render_service/enabled", false);
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "render_service/idle_fps", PROPERTY_HINT_RANGE, "1,60,1"), 15);
-	// Engine AAR packaging mode for native Android embedding. Consumed by the packaging tools:
-	// when enabled, package the engine as an AAR with render-service classes stripped instead
-	// of producing the render-service APK; clients default off. It does not affect runtime.
-	GLOBAL_DEF_BASIC("engine_aar/enabled", false);
-	GLOBAL_DEF_BASIC("engine_aar/engine_dir", "");
+	// Packaging mode consumed by the HMI packager:
+	// 0 = render service APK (+ client SDK/client APKs), 1 = engine AAR (+ C# content AAR).
+	// It does not affect runtime; render_service/enabled remains the runtime multi-window switch.
+	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "package/mode", PROPERTY_HINT_ENUM, "Render Service,Engine AAR"), 0);
+	GLOBAL_DEF_BASIC("package/engine_dir", "");
 	GLOBAL_DEF("animation/warnings/check_invalid_skeleton_modifier_node_paths", true);
 	GLOBAL_DEF("animation/warnings/check_invalid_track_paths", true);
 	GLOBAL_DEF("animation/warnings/check_angle_interpolation_type_conflicting", true);

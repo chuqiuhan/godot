@@ -2,13 +2,14 @@
 
 #include "core/string/ustring.h"
 
+enum class HmiPackageMode {
+	RenderService,
+	EngineAar,
+};
+
 struct HmiPackageOptions {
 	String mode = "debug";
-	bool build_client = true;
-	bool build_aar = true;
-	bool build_engine_aar = false;
-	bool build_service = true;
-	bool build_csharp_content = false;
+	HmiPackageMode package_mode = HmiPackageMode::RenderService;
 };
 
 class HmiPackager {
