@@ -151,16 +151,30 @@ String make_stamp() {
 
 int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	const String project_dir = ProjectSettings::get_singleton()->globalize_path("res://").simplify_path();
-	const String engine_dir_setting = ProjectSettings::get_singleton()->get_setting("hmi_packager/engine_dir", "").operator String();
-	String engine_dir = engine_dir_setting.strip_edges();
+	const String editor_exe = OS::get_singleton()->get_executable_path();
+	auto has_engine_gradle = [](const String &p_dir) {
+		return FileAccess::exists(path_join(p_dir, "platform/android/java/gradlew")) ||
+				FileAccess::exists(path_join(p_dir, "platform/android/java/gradlew.bat"));
+	};
+	String engine_dir = OS::get_singleton()->get_environment("GODOT_ENGINE_DIR").strip_edges();
 	if (engine_dir.is_empty()) {
-		engine_dir = OS::get_singleton()->get_environment("GODOT_ENGINE_DIR").strip_edges();
+		// Editor is usually <engine>/bin/godot.*; derive the engine root from it.
+		String from_editor = editor_exe.get_base_dir().get_base_dir().simplify_path();
+		if (has_engine_gradle(from_editor)) {
+			engine_dir = from_editor;
+		}
 	}
 	if (engine_dir.is_empty()) {
-		engine_dir = path_join(project_dir.get_base_dir(), "godot-4.8");
+		String sibling = path_join(project_dir.get_base_dir(), "godot-4.8");
+		if (has_engine_gradle(sibling)) {
+			engine_dir = sibling;
+		}
+	}
+	if (engine_dir.is_empty()) {
+		append_log(r_log, "[ERROR] cannot locate engine source; set GODOT_ENGINE_DIR");
+		return 1;
 	}
 	engine_dir = engine_dir.simplify_path();
-	const String editor_exe = OS::get_singleton()->get_executable_path();
 	const String mode = p_options.mode == "release" ? "release" : "debug";
 	const bool engine_aar_mode = p_options.package_mode == HmiPackageMode::EngineAar;
 	const bool build_client = !engine_aar_mode;

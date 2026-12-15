@@ -398,7 +398,7 @@ bool OS_Android::main_loop_iterate(bool *r_should_swap_buffers) {
 	// or every view is hidden), throttle the loop to `hmi_packager/render_service_idle_fps` to save power.
 	// Physics/timers still use real time; Godot catches up with fixed steps.
 	static uint64_t last_idle_frame_usec = 0;
-	const bool throttle_when_idle = bool(GLOBAL_GET("hmi_packager/render_service_enabled")) && !dsa->can_any_window_draw();
+	const bool throttle_when_idle = !dsa->can_any_window_draw();
 	if (throttle_when_idle) {
 		const int idle_fps = CLAMP(int(GLOBAL_GET("hmi_packager/render_service_idle_fps")), 1, 240);
 		const uint64_t frame_usec = 1000000ULL / (uint64_t)idle_fps;

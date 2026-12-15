@@ -10,11 +10,9 @@
 
 void initialize_hmi_packager_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
-		// Runtime render-service switches and packaging switches all live under HMI Packager.
-		GLOBAL_DEF_BASIC("hmi_packager/render_service_enabled", false);
-		GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "hmi_packager/render_service_idle_fps", PROPERTY_HINT_RANGE, "1,60,1"), 15);
+		// The mode enum is the single render-service/engine-AAR selector. Idle FPS is second.
 		GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "hmi_packager/mode", PROPERTY_HINT_ENUM, "Render Service,Engine AAR"), 0);
-		GLOBAL_DEF_BASIC("hmi_packager/engine_dir", "");
+		GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "hmi_packager/render_service_idle_fps", PROPERTY_HINT_RANGE, "1,60,1"), 15);
 	}
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
