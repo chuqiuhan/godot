@@ -1800,6 +1800,7 @@ ProjectSettings::ProjectSettings() {
 	// when enabled, package the engine as an AAR with render-service classes stripped instead
 	// of producing the render-service APK; clients default off. It does not affect runtime.
 	GLOBAL_DEF_BASIC("engine_aar/enabled", false);
+	GLOBAL_DEF_BASIC("engine_aar/engine_dir", "");
 	GLOBAL_DEF("animation/warnings/check_invalid_skeleton_modifier_node_paths", true);
 	GLOBAL_DEF("animation/warnings/check_invalid_track_paths", true);
 	GLOBAL_DEF("animation/warnings/check_angle_interpolation_type_conflicting", true);
