@@ -1762,7 +1762,7 @@ ProjectSettings::ProjectSettings() {
 	// The default window size is tuned to:
 	// - Have a 16:9 aspect ratio,
 	// - Have both dimensions divisible by 8 to better play along with video recording,
-	// - Be displayable correctly in windowed mode on a 1366ÃƒÆ’Ã¢â‚¬â€768 display (tested on Windows 10 with default settings).
+	// - Be displayable correctly in windowed mode on a 1366ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â768 display (tested on Windows 10 with default settings).
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "display/window/size/viewport_width", PROPERTY_HINT_RANGE, "1,7680,1,or_greater"), 1152); // 8K resolution
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "display/window/size/viewport_height", PROPERTY_HINT_RANGE, "1,4320,1,or_greater"), 648); // 8K resolution
 
@@ -1796,6 +1796,8 @@ ProjectSettings::ProjectSettings() {
 	// Idle FPS applies when no window can draw.
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "hmi_packager/mode", PROPERTY_HINT_ENUM, "Render Service,Engine AAR,Normal"), 0);
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "hmi_packager/render_service_idle_fps", PROPERTY_HINT_RANGE, "1,60,1"), 15);
+	GLOBAL_DEF_BASIC("hmi_packager/build_client_sdk", true);
+	GLOBAL_DEF_BASIC("hmi_packager/build_client", true);
 
 
 	GLOBAL_DEF("animation/warnings/check_invalid_skeleton_modifier_node_paths", true);
