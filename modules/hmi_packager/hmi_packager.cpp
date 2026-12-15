@@ -176,12 +176,15 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	}
 	engine_dir = engine_dir.simplify_path();
 	const String mode = p_options.mode == "release" ? "release" : "debug";
+	const bool render_service_mode = p_options.package_mode == HmiPackageMode::RenderService;
 	const bool engine_aar_mode = p_options.package_mode == HmiPackageMode::EngineAar;
-	const bool build_client = !engine_aar_mode;
-	const bool build_aar = !engine_aar_mode;
+	const bool normal_mode = p_options.package_mode == HmiPackageMode::Normal;
+	const bool build_client = render_service_mode;
+	const bool build_aar = render_service_mode;
 	const bool build_engine_aar = engine_aar_mode;
-	const bool build_service = !engine_aar_mode;
+	const bool build_service = render_service_mode;
 	const bool build_csharp_content = engine_aar_mode;
+	const bool build_normal = normal_mode;
 	const String export_flag = mode == "release" ? "--export-release" : "--export-debug";
 	const String android_dir = path_join(project_dir, "client/android");
 	const String engine_java_dir = path_join(engine_dir, "platform/android/java");
@@ -200,15 +203,16 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	const String client_dir = path_join(bundle, "client");
 	const String aar_dir = path_join(bundle, "aar");
 	const String engine_aar_dir = path_join(bundle, "engine");
+	const String normal_dir = path_join(bundle, "normal");
 
 	append_log(r_log, "[HMI] package start");
 	append_log(r_log, vformat("[HMI] project=%s", project_dir));
 	append_log(r_log, vformat("[HMI] engine=%s", engine_dir));
 	append_log(r_log, vformat("[HMI] mode=%s bundle=%s", mode, bundle));
-	append_log(r_log, vformat("[HMI] client=%s sdk_aar=%s engine_aar=%s service=%s csharp=%s",
+	append_log(r_log, vformat("[HMI] client=%s sdk_aar=%s engine_aar=%s service=%s normal=%s csharp=%s",
 			build_client ? "yes" : "no", build_aar ? "yes" : "no",
 			build_engine_aar ? "yes" : "no", build_service ? "yes" : "no",
-			build_csharp_content ? "yes" : "no"));
+			build_normal ? "yes" : "no", build_csharp_content ? "yes" : "no"));
 
 	if (!FileAccess::exists(editor_exe)) {
 		append_log(r_log, vformat("[ERROR] editor executable not found: %s", editor_exe));
@@ -216,6 +220,7 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	}
 	DirAccess::make_dir_recursive_absolute(engine_aar_dir);
 	DirAccess::make_dir_recursive_absolute(service_dir);
+	DirAccess::make_dir_recursive_absolute(normal_dir);
 
 	// 1. Protobuf generation (optional if protoc is unavailable).
 	if (!proto_dir.is_empty() && DirAccess::dir_exists_absolute(proto_dir)) {
@@ -338,20 +343,35 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 		}
 	}
 
+	// 4b. Normal standalone APK (no render service, no engine AAR).
+	if (build_normal) {
+		String apk = path_join(normal_dir, "HmiGodotTemplate-normal.apk");
+		List<String> args = make_args({ "--path", project_dir, export_flag, "Android", apk });
+		if (!run_process(editor_exe, args, project_dir, r_log, "Normal Android export")) {
+			return 1;
+		}
+		if (!FileAccess::exists(apk)) {
+			append_log(r_log, vformat("[ERROR] Normal APK not produced: %s", apk));
+			return 1;
+		}
+	}
+
 	// 5. Bundle manifest.
 	String manifest = "{\n";
 	manifest += vformat("  \"project\": \"%s\",\n", project_dir.replace("\\", "\\\\").replace("\"", "\\\""));
 	manifest += vformat("  \"build_mode\": \"%s\",\n", mode);
-	manifest += vformat("  \"package_mode\": \"%s\",\n", engine_aar_mode ? "engine_aar" : "render_service");
+	manifest += vformat("  \"package_mode\": \"%s\",\n", engine_aar_mode ? "engine_aar" : (normal_mode ? "normal" : "render_service"));
 	manifest += vformat("  \"client_built\": %s,\n", build_client ? "true" : "false");
 	manifest += vformat("  \"aar_built\": %s,\n", build_aar ? "true" : "false");
 	manifest += vformat("  \"engine_aar_built\": %s,\n", build_engine_aar ? "true" : "false");
 	manifest += vformat("  \"service_built\": %s,\n", build_service ? "true" : "false");
+	manifest += vformat("  \"normal_built\": %s,\n", build_normal ? "true" : "false");
 	manifest += vformat("  \"csharp_content_built\": %s,\n", (build_csharp_content && has_csharp) ? "true" : "false");
 	manifest += vformat("  \"timestamp\": \"%s\",\n", stamp);
 	manifest += vformat("  \"engine_aar_debug\": \"%s\",\n", path_join(engine_aar_dir, "godot-lib.template_debug.aar").replace("\\", "\\\\").replace("\"", "\\\""));
 	manifest += vformat("  \"engine_aar_release\": \"%s\",\n", path_join(engine_aar_dir, "godot-lib.template_release.aar").replace("\\", "\\\\").replace("\"", "\\\""));
-	manifest += vformat("  \"csharp_content_aar\": \"%s\"\n", path_join(engine_aar_dir, "hmi-godot-content-" + mode + ".aar").replace("\\", "\\\\").replace("\"", "\\\""));
+	manifest += vformat("  \"csharp_content_aar\": \"%s\",\n", path_join(engine_aar_dir, "hmi-godot-content-" + mode + ".aar").replace("\\", "\\\\").replace("\"", "\\\""));
+	manifest += vformat("  \"normal_apk\": \"%s\"\n", path_join(normal_dir, "HmiGodotTemplate-normal.apk").replace("\\", "\\\\").replace("\"", "\\\""));
 	manifest += "}\n";
 	Ref<FileAccess> f = FileAccess::open(path_join(bundle, "build-info.json"), FileAccess::WRITE);
 	if (f.is_valid()) {

@@ -1116,8 +1116,9 @@ DisplayServerAndroid::DisplayServerAndroid(const String &p_rendering_driver, Dis
 
 	keep_screen_on = GLOBAL_GET("display/window/energy_saving/keep_screen_on");
 
-	// Both HMI modes (render service and engine AAR direct host) need multi-window.
-	multiview_enabled = rendering_driver == "vulkan";
+	// Render Service and Engine AAR need multi-window; Normal mode is standard single-window.
+	const int package_mode = GLOBAL_GET("hmi_packager/mode");
+	multiview_enabled = package_mode != 2 && rendering_driver == "vulkan";
 
 	native_menu = memnew(NativeMenu);
 

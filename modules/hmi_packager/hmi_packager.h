@@ -5,6 +5,7 @@
 enum class HmiPackageMode {
 	RenderService,
 	EngineAar,
+	Normal,
 };
 
 struct HmiPackageOptions {
