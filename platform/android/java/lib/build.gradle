@@ -240,3 +240,63 @@ tasks.register("assembleEngineAar") {
         }
     }
 }
+
+// Project-specific C# content AAR for native Android embedding. The caller passes the
+// Godot Android export assets and .NET runtime library directory; no external script is
+// involved. The engine AAR supplies libgodot_android.so/libc++_shared.so.
+tasks.register("assembleCSharpContentAar") {
+    group = "build"
+    description = "Assemble the C# content AAR from Godot Android export assets and .NET runtime libs."
+    doLast {
+        def assetsProp = findProperty("godotContentAssetsDir")
+        def libsProp = findProperty("godotContentLibsDir")
+        if (!assetsProp || !libsProp) {
+            throw new GradleException("Set -PgodotContentAssetsDir and -PgodotContentLibsDir")
+        }
+        def assetsDir = file(assetsProp)
+        def libsDir = file(libsProp)
+        if (!assetsDir.isDirectory()) {
+            throw new GradleException("Godot content assets directory not found: $assetsDir")
+        }
+        if (!libsDir.isDirectory()) {
+            throw new GradleException("Godot content libs directory not found: $libsDir")
+        }
+        def outputDir = file(findProperty("godotContentOutputDir") ?: "$buildDir/outputs/csharp-content")
+        def archiveName = findProperty("godotContentArchiveName") ?: "hmi-godot-content-debug.aar"
+        def abi = findProperty("godotContentAbi") ?: "arm64-v8a"
+        def skipNative = ["libgodot_android.so", "libc++_shared.so"] as Set
+        outputDir.mkdirs()
+        def destination = new File(outputDir, archiveName)
+
+        new ZipOutputStream(new FileOutputStream(destination)).withCloseable { out ->
+            def addEntry = { String name, InputStream stream ->
+                out.putNextEntry(new ZipEntry(name))
+                out.write(stream.bytes)
+                out.closeEntry()
+            }
+            out.putNextEntry(new ZipEntry("AndroidManifest.xml"))
+            out.write(('<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                    + 'package="org.godotengine.godot.csharpcontent"/>\n').getBytes("UTF-8"))
+            out.closeEntry()
+
+            assetsDir.eachFileRecurse { file ->
+                if (file.isFile()) {
+                    def rel = assetsDir.toPath().relativize(file.toPath()).toString().replace("\\", "/")
+                    out.putNextEntry(new ZipEntry("assets/$rel"))
+                    out.write(file.bytes)
+                    out.closeEntry()
+                }
+            }
+            libsDir.eachFile { file ->
+                if (file.isFile()) {
+                    if (file.name.endsWith(".so") && !skipNative.contains(file.name)) {
+                        addEntry("jni/$abi/${file.name}", new FileInputStream(file))
+                    } else if (file.name.endsWith(".jar")) {
+                        addEntry("libs/${file.name}", new FileInputStream(file))
+                    }
+                }
+            }
+        }
+        logger.lifecycle("C# content AAR: $destination")
+    }
+}
