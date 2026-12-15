@@ -151,7 +151,7 @@ String make_stamp() {
 
 int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 	const String project_dir = ProjectSettings::get_singleton()->globalize_path("res://").simplify_path();
-	const String engine_dir_setting = ProjectSettings::get_singleton()->get_setting("package/engine_dir", "").operator String();
+	const String engine_dir_setting = ProjectSettings::get_singleton()->get_setting("hmi_packager/engine_dir", "").operator String();
 	String engine_dir = engine_dir_setting.strip_edges();
 	if (engine_dir.is_empty()) {
 		engine_dir = OS::get_singleton()->get_environment("GODOT_ENGINE_DIR").strip_edges();

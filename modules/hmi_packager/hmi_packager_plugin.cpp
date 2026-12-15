@@ -46,7 +46,7 @@ void HmiPackagerPlugin::_thread_callback(void *p_user) {
 void HmiPackagerPlugin::_run_package_thread() {
 	HmiPackageOptions options;
 	options.mode = _requested_mode;
-	const int package_mode = ProjectSettings::get_singleton()->get_setting("package/mode", 0);
+	const int package_mode = ProjectSettings::get_singleton()->get_setting("hmi_packager/mode", 0);
 	options.package_mode = package_mode == 1 ? HmiPackageMode::EngineAar : HmiPackageMode::RenderService;
 
 	String log;

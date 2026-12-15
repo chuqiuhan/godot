@@ -652,7 +652,7 @@ void DisplayServerAndroid::window_set_mouse_passthrough(const Vector<Vector2> &p
 }
 
 DisplayServerEnums::WindowID DisplayServerAndroid::create_sub_window(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Rect2i &p_rect, bool p_exclusive, DisplayServerEnums::WindowID p_transient_parent) {
-	ERR_FAIL_COND_V_MSG(!multiview_enabled, DisplayServerEnums::INVALID_WINDOW_ID, "Multi-window mode is not enabled (render_service/enabled).");
+	ERR_FAIL_COND_V_MSG(!multiview_enabled, DisplayServerEnums::INVALID_WINDOW_ID, "Multi-window mode is not enabled (hmi_packager/render_service_enabled).");
 
 	const DisplayServerEnums::WindowID id = window_id_counter++;
 	WindowData &wd = windows[id];
@@ -1116,7 +1116,7 @@ DisplayServerAndroid::DisplayServerAndroid(const String &p_rendering_driver, Dis
 
 	keep_screen_on = GLOBAL_GET("display/window/energy_saving/keep_screen_on");
 
-	const bool render_service_enabled = GLOBAL_GET("render_service/enabled");
+	const bool render_service_enabled = GLOBAL_GET("hmi_packager/render_service_enabled");
 	multiview_enabled = render_service_enabled && rendering_driver == "vulkan";
 
 	native_menu = memnew(NativeMenu);
