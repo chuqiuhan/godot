@@ -80,6 +80,9 @@ open class GodotService : Service() {
 
 		const val EXTRA_MSG_PAYLOAD = "extraMsgPayload"
 
+		// Application meta-data naming an optional project class with render-service hooks.
+		const val META_DATA_EXTENSION_CLASS = "org.godotengine.godot.service.EXTENSION_CLASS"
+
 		// Keys to store / retrieve msg payloads
 		const val KEY_COMMAND_LINE_PARAMETERS = "commandLineParameters"
 		const val KEY_HOST_TOKEN = "hostToken"
@@ -334,7 +337,11 @@ open class GodotService : Service() {
 						val key = msg.data.getString(KEY_PROTOBUF_KEY) ?: ""
 						val data = msg.data.getByteArray(KEY_PROTOBUF_DATA) ?: ByteArray(0)
 						Log.d(TAG, "Protobuf from client key=$key bytes=${data.size}")
-						HmiBinderBridge.push(key, data)
+						if (service.serviceExtension?.onPreEngineMessage(key, data) == true) {
+							Log.d(TAG, "Protobuf event intercepted by service extension key=$key")
+						} else {
+							HmiBinderBridge.push(key, data)
+						}
 					}
 
 					MSG_WRAP_ENGINE_WITH_SCVH -> {
@@ -429,6 +436,8 @@ open class GodotService : Service() {
 
 	private val godot: Godot by lazy { Godot.getInstance(applicationContext) }
 	private val listeners = HashMap<IBinder, RemoteListener>()
+	private var serviceExtension: GodotServiceExtensionHost? = null
+	private var serviceExtensionDestroyed = false
 
 	private fun getOrCreateListener(replyTo: Messenger): RemoteListener {
 		val key = replyTo.binder
@@ -492,6 +501,8 @@ open class GodotService : Service() {
 	override fun onCreate() {
 		Log.d(TAG, "OnCreate")
 		super.onCreate()
+		serviceExtension = GodotServiceExtensionHost.load(this)
+		serviceExtension?.onServiceCreate(this)
 		startRenderServiceForeground()
 		HmiBinderBridge.setSender { key, data ->
 			handler.post { broadcastProtobuf(key, data) }
@@ -575,6 +586,7 @@ open class GodotService : Service() {
 
 	override fun onDestroy() {
 		Log.d(TAG, "OnDestroy")
+		notifyServiceDestroy()
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
 			stopForeground(STOP_FOREGROUND_REMOVE)
 		} else {
@@ -587,9 +599,19 @@ open class GodotService : Service() {
 
 	private fun forceQuitService() {
 		Log.d(TAG, "Force quitting service")
+		notifyServiceDestroy()
 		stopSelf()
 		Process.killProcess(Process.myPid())
 		Runtime.getRuntime().exit(0)
+	}
+
+	private fun notifyServiceDestroy() {
+		if (serviceExtensionDestroyed) {
+			return
+		}
+		serviceExtensionDestroyed = true
+		serviceExtension?.onServiceDestroy()
+		serviceExtension = null
 	}
 
 	override fun onBind(intent: Intent?): IBinder? = messenger.binder
@@ -642,6 +664,7 @@ open class GodotService : Service() {
 	}
 
 	private fun destroyEngine() {
+		notifyServiceDestroy()
 		if (!godot.isNativeInitialized()) {
 			return
 		}

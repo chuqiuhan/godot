@@ -45,6 +45,11 @@
                 android:value="render_service" />
         </service>
 
+        <!-- Render-service Java hook implementation injected by hmi_packager in mode 0. -->
+        <meta-data
+            android:name="org.godotengine.godot.service.EXTENSION_CLASS"
+            android:value="com.godot.hmi.extensions.AndroidServiceExtensions" />
+
         <activity
             android:name="org.godotengine.godot.service.RenderServiceTestActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"

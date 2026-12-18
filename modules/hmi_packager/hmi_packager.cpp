@@ -99,6 +99,34 @@ bool copy_dir_recursive(const String &p_from, const String &p_to, String &r_log)
 	return true;
 }
 
+bool copy_source_files_recursive(const String &p_from, const String &p_to, String &r_log) {
+	Ref<DirAccess> src = DirAccess::open(p_from);
+	if (src.is_null()) {
+		append_log(r_log, vformat("[ERROR] cannot open directory: %s", p_from));
+		return false;
+	}
+	if (DirAccess::make_dir_recursive_absolute(p_to) != OK) {
+		append_log(r_log, vformat("[ERROR] cannot create directory: %s", p_to));
+		return false;
+	}
+	for (const String &dir_name : src->get_directories()) {
+		if (!copy_source_files_recursive(p_from.path_join(dir_name), p_to.path_join(dir_name), r_log)) {
+			return false;
+		}
+	}
+	for (const String &file_name : src->get_files()) {
+		const String ext = file_name.get_extension().to_lower();
+		if (ext != "kt" && ext != "java") {
+			continue;
+		}
+		if (DirAccess::copy_absolute(p_from.path_join(file_name), p_to.path_join(file_name)) != OK) {
+			append_log(r_log, vformat("[ERROR] cannot copy source file: %s", p_from.path_join(file_name)));
+			return false;
+		}
+	}
+	return true;
+}
+
 bool copy_file_checked(const String &p_from, const String &p_to, String &r_log) {
 	if (!FileAccess::exists(p_from)) {
 		append_log(r_log, vformat("[ERROR] source file not found: %s", p_from));
@@ -361,6 +389,61 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 
 	// 4. Service APK.
 	if (build_service) {
+		// Render-service only: inject the project's GodotServiceExtension implementation
+		// (one .kt/.java file or a directory of Kotlin/Java sources) into the generated
+		// Android app source set. The destination is rebuilt on every service package.
+		const String extension_source_setting = GLOBAL_GET("hmi_packager/android_service_extension");
+		if (extension_source_setting.is_empty()) {
+			append_log(r_log, "[ERROR] hmi_packager/android_service_extension is empty; set it to the Kotlin/Java source file or directory");
+			return 1;
+		}
+		const String extension_source = ProjectSettings::get_singleton()->globalize_path(extension_source_setting).simplify_path();
+		const String extension_target_dir = path_join(project_dir, "android/build/src/main/java/com/godot/hmi/extensions");
+		const String extension_source_norm = extension_source.replace("\\", "/");
+		const String extension_target_norm = extension_target_dir.replace("\\", "/");
+		if (extension_source_norm == extension_target_norm ||
+				extension_source_norm.begins_with(extension_target_norm + "/") ||
+				extension_target_norm.begins_with(extension_source_norm + "/")) {
+			append_log(r_log, vformat("[ERROR] service extension source and generated target overlap: %s", extension_source));
+			return 1;
+		}
+		const bool extension_source_is_dir = DirAccess::dir_exists_absolute(extension_source);
+		String extension_target = extension_target_dir;
+		if (extension_source_is_dir) {
+			const bool has_kt = FileAccess::exists(path_join(extension_source, "AndroidServiceExtensions.kt"));
+			const bool has_java = FileAccess::exists(path_join(extension_source, "AndroidServiceExtensions.java"));
+			if (has_kt == has_java) {
+				append_log(r_log, vformat("[ERROR] service extension directory must contain exactly one AndroidServiceExtensions.kt or .java at its root: %s", extension_source));
+				return 1;
+			}
+		} else {
+			const String extension_ext = extension_source.get_extension().to_lower();
+			if (extension_ext != "kt" && extension_ext != "java") {
+				append_log(r_log, vformat("[ERROR] service extension must be a .kt/.java file or a directory: %s", extension_source));
+				return 1;
+			}
+			if (!FileAccess::exists(extension_source)) {
+				append_log(r_log, vformat("[ERROR] service extension source not found: %s", extension_source));
+				return 1;
+			}
+			extension_target = path_join(extension_target_dir, "AndroidServiceExtensions." + extension_ext);
+		}
+		if (DirAccess::dir_exists_absolute(extension_target_dir)) {
+			Ref<DirAccess> target_dir = DirAccess::open(extension_target_dir);
+			if (target_dir.is_null() || target_dir->erase_contents_recursive() != OK) {
+				append_log(r_log, vformat("[ERROR] cannot clear generated service extension directory: %s", extension_target_dir));
+				return 1;
+			}
+		}
+		if (extension_source_is_dir) {
+			if (!copy_source_files_recursive(extension_source, extension_target_dir, r_log)) {
+				return 1;
+			}
+		} else if (!copy_file_checked(extension_source, extension_target, r_log)) {
+			return 1;
+		}
+		append_log(r_log, vformat("[HMI] service extension: %s -> %s", extension_source, extension_target));
+
 		String apk = path_join(service_dir, "HmiGodotTemplate-" + mode + ".apk");
 		List<String> args = make_args({ "--headless", "--path", project_dir, export_flag, "Android", apk });
 		if (!run_process(editor_exe, args, project_dir, r_log, "Service Android export")) {

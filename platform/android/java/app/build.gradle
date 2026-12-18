@@ -360,3 +360,15 @@ if (rootProject.tasks.findByPath("copyDebugAARToAppModule") != null) {
 if (rootProject.tasks.findByPath("copyReleaseAARToAppModule") != null) {
     preBuild.mustRunAfter(rootProject.tasks.named("copyReleaseAARToAppModule"))
 }
+
+/*
+ * Optional project-specific Gradle overrides.
+ * In the generated res://android/build project this is res://android/custom.gradle.
+ * Keeping it outside res://android/build preserves it across template regeneration.
+ * The file may configure android {}, dependencies {}, tasks, etc.; it must not contain a
+ * top-level plugins {} block (use apply/plugin logic in the template for that).
+ */
+def hmiProjectGradle = file('../../android/custom.gradle')
+if (hmiProjectGradle.exists()) {
+    apply from: hmiProjectGradle
+}

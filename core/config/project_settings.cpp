@@ -1798,6 +1798,8 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "hmi_packager/render_service_idle_fps", PROPERTY_HINT_RANGE, "1,60,1"), 15);
 	GLOBAL_DEF_BASIC("hmi_packager/build_client_sdk", true);
 	GLOBAL_DEF_BASIC("hmi_packager/build_client", true);
+	// Render-service builds copy this project Kotlin/Java source file or directory over the generated Android app source.
+	GLOBAL_DEF_BASIC(PropertyInfo(Variant::STRING, "hmi_packager/android_service_extension", PROPERTY_HINT_DIR), "res://android/service-extension");
 
 
 	GLOBAL_DEF("animation/warnings/check_invalid_skeleton_modifier_node_paths", true);
