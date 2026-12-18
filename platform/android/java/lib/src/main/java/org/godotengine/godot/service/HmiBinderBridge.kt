@@ -13,9 +13,25 @@ import java.util.ArrayDeque
  * Frame layout returned by [pull]: UTF-8 event name, one 0x00 separator, protobuf payload.
  */
 object HmiBinderBridge {
+	private const val DEFAULT_QUEUE_LIMIT = 1000
 	private val queue = ArrayDeque<Pair<String, ByteArray>>()
 	@Volatile
+	private var queueLimit = DEFAULT_QUEUE_LIMIT
+	@Volatile
 	private var sender: ((String, ByteArray) -> Unit)? = null
+
+	@JvmStatic
+	fun setQueueLimit(limit: Int) {
+		if (limit <= 0) {
+			return
+		}
+		synchronized(queue) {
+			queueLimit = limit
+			while (queue.size > queueLimit) {
+				queue.removeFirst()
+			}
+		}
+	}
 
 	@JvmStatic
 	fun setSender(callback: (String, ByteArray) -> Unit) {
@@ -27,7 +43,7 @@ object HmiBinderBridge {
 		synchronized(queue) {
 			queue.addLast(key to data)
 			// Bound the queue if the engine is not polling yet.
-			while (queue.size > 256) {
+			while (queue.size > queueLimit) {
 				queue.removeFirst()
 			}
 		}

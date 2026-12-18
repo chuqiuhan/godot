@@ -389,6 +389,35 @@ int HmiPackager::run(const HmiPackageOptions &p_options, String &r_log) {
 
 	// 4. Service APK.
 	if (build_service) {
+		const int binder_queue_limit = GLOBAL_GET("hmi_packager/binder_queue_limit");
+		if (binder_queue_limit < 1 || binder_queue_limit > 100000) {
+			append_log(r_log, vformat("[ERROR] hmi_packager/binder_queue_limit must be in [1, 100000], got %d", binder_queue_limit));
+			return 1;
+		}
+		// Pass the configured queue limit to the engine service as an app integer
+		// resource, so GodotService can configure HmiBinderBridge before any client
+		// message reaches the service.
+		const String binder_config_dir = path_join(project_dir, "android/build/src/main/res/values");
+		const String binder_config_path = path_join(binder_config_dir, "hmi_packager_config.xml");
+		if (DirAccess::make_dir_recursive_absolute(binder_config_dir) != OK) {
+			append_log(r_log, vformat("[ERROR] cannot create binder config directory: %s", binder_config_dir));
+			return 1;
+		}
+		{
+			Ref<FileAccess> binder_config = FileAccess::open(binder_config_path, FileAccess::WRITE);
+			if (binder_config.is_null()) {
+				append_log(r_log, vformat("[ERROR] cannot write binder config: %s", binder_config_path));
+				return 1;
+			}
+			binder_config->store_string(vformat(
+					"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+					"<resources>\n"
+					"\t<integer name=\"hmi_binder_queue_limit\">%d</integer>\n"
+					"</resources>\n",
+					binder_queue_limit));
+		}
+		append_log(r_log, vformat("[HMI] binder queue limit=%d", binder_queue_limit));
+
 		// Render-service only: inject the project's GodotServiceExtension implementation
 		// (one .kt/.java file or a directory of Kotlin/Java sources) into the generated
 		// Android app source set. The destination is rebuilt on every service package.

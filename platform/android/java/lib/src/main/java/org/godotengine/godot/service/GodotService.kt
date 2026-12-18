@@ -35,6 +35,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.res.Resources
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
@@ -77,6 +78,8 @@ open class GodotService : Service() {
 		private val TAG = GodotService::class.java.simpleName
 		private const val NOTIFICATION_CHANNEL_ID = "godot_render_service"
 		private const val NOTIFICATION_ID = 0x60D07
+		private const val PENDING_VIEW_FLUSH_DELAY_MS = 50L
+		private const val BINDER_QUEUE_LIMIT_RESOURCE = "hmi_binder_queue_limit"
 
 		const val EXTRA_MSG_PAYLOAD = "extraMsgPayload"
 
@@ -462,6 +465,8 @@ open class GodotService : Service() {
 		val owned = views.filterValues { it.owner === listener }
 		for ((clientId, state) in owned) {
 			val windowId = state.windowId
+			state.pendingAttach = false
+			state.attachGeneration += 1
 			state.windowId = -1
 			state.surface = null
 			if (windowId >= 0) {
@@ -494,9 +499,16 @@ open class GodotService : Service() {
 		var windowId: Int = -1,
 		var surface: Surface? = null,
 		var owner: RemoteListener? = null,
+		var pendingAttach: Boolean = false,
+		var pendingLogged: Boolean = false,
+		var pendingWidth: Int = 0,
+		var pendingHeight: Int = 0,
+		var attachGeneration: Long = 0,
 	)
 
 	private val views = HashMap<Int, ViewState>()
+	private var pendingViewFlushScheduled = false
+	private val pendingViewFlushRunnable = Runnable { flushPendingViews() }
 
 	override fun onCreate() {
 		Log.d(TAG, "OnCreate")
@@ -504,8 +516,32 @@ open class GodotService : Service() {
 		serviceExtension = GodotServiceExtensionHost.load(this)
 		serviceExtension?.onServiceCreate(this)
 		startRenderServiceForeground()
+		configureBinderQueueLimit()
 		HmiBinderBridge.setSender { key, data ->
 			handler.post { broadcastProtobuf(key, data) }
+		}
+	}
+
+	private fun configureBinderQueueLimit() {
+		val resources = applicationContext.resources
+		val resourceId = resources.getIdentifier(
+			BINDER_QUEUE_LIMIT_RESOURCE,
+			"integer",
+			applicationContext.packageName,
+		)
+		if (resourceId == 0) {
+			return
+		}
+		try {
+			val limit = resources.getInteger(resourceId)
+			if (limit > 0) {
+				HmiBinderBridge.setQueueLimit(limit)
+				Log.i(TAG, "HmiBinderBridge queue limit=$limit")
+			} else {
+				Log.w(TAG, "Ignoring invalid $BINDER_QUEUE_LIMIT_RESOURCE=$limit")
+			}
+		} catch (e: Resources.NotFoundException) {
+			Log.w(TAG, "Unable to read $BINDER_QUEUE_LIMIT_RESOURCE", e)
 		}
 	}
 
@@ -672,6 +708,8 @@ open class GodotService : Service() {
 		godot.onDestroy(godotHost)
 
 		broadcastEngineStatus(EngineStatus.DESTROYED)
+		handler.removeCallbacks(pendingViewFlushRunnable)
+		pendingViewFlushScheduled = false
 		views.clear()
 		listeners.clear()
 		forceQuitService()
@@ -707,9 +745,15 @@ open class GodotService : Service() {
 	}
 
 	private fun createView(listener: RemoteListener, clientId: Int, width: Int, height: Int) {
-		views[clientId] = ViewState(clientId, owner = listener)
+		// Preserve an attach that arrived before createView; creating the logical view must
+		// not discard the pending surface.
+		val state = views.getOrPut(clientId) { ViewState(clientId) }
+		state.owner = listener
 		Log.i(TAG, "createView clientId=$clientId size=${width}x$height")
 		listener.onViewStatus(ViewStatus.CREATED, clientId, -1)
+		if (state.pendingAttach) {
+			flushPendingViewAttach(clientId)
+		}
 	}
 
 	private fun attachViewSurface(listener: RemoteListener, clientId: Int, surface: Surface?, width: Int, height: Int) {
@@ -719,44 +763,117 @@ open class GodotService : Service() {
 			return
 		}
 		val state = views.getOrPut(clientId) { ViewState(clientId) }
+		val oldWindowId = state.windowId
 		state.owner = listener
 		state.surface = surface
 		state.windowId = -1
-		attachWhenBound(listener, clientId, width, height, 0)
+		state.pendingAttach = true
+		state.pendingLogged = false
+		state.pendingWidth = width
+		state.pendingHeight = height
+		state.attachGeneration += 1
+		if (oldWindowId >= 0) {
+			godot.runOnRenderThread { GodotLib.detachSurface(oldWindowId) }
+		}
+		Log.i(
+			TAG,
+			"attachViewSurface clientId=$clientId size=${width}x$height",
+		)
+		flushPendingViewAttach(clientId)
 	}
 
-	private fun attachWhenBound(listener: RemoteListener, clientId: Int, width: Int, height: Int, attempt: Int) {
+	/**
+	 * Tries to attach all pending surfaces. A client surface can arrive before the Godot
+	 * project has created and bound the native Window for its client id, so pending surfaces
+	 * are kept until [GodotLib.getBoundViewWindowId] resolves instead of timing out.
+	 */
+	private fun flushPendingViews() {
+		pendingViewFlushScheduled = false
+		val pendingClients = views.values.filter { it.pendingAttach }.map { it.clientId }
+		for (clientId in pendingClients) {
+			flushPendingViewAttach(clientId)
+		}
+		if (views.values.any { it.pendingAttach }) {
+			schedulePendingViewFlush()
+		}
+	}
+
+	private fun schedulePendingViewFlush() {
+		if (pendingViewFlushScheduled || views.values.none { it.pendingAttach }) {
+			return
+		}
+		pendingViewFlushScheduled = true
+		handler.postDelayed(pendingViewFlushRunnable, PENDING_VIEW_FLUSH_DELAY_MS)
+	}
+
+	private fun flushPendingViewAttach(clientId: Int) {
 		val state = views[clientId] ?: return
-		val surface = state.surface ?: return
+		if (!state.pendingAttach) {
+			return
+		}
+		val surface = state.surface
+		if (surface == null) {
+			state.pendingAttach = false
+			return
+		}
 		if (!surface.isValid) {
-			Log.w(TAG, "View surface became invalid while waiting for binding (clientId=$clientId)")
-			listener.onViewStatus(ViewStatus.ERROR, clientId, -1)
+			Log.w(TAG, "Pending view surface became invalid while waiting for binding (clientId=$clientId)")
+			state.pendingAttach = false
+			state.pendingWidth = 0
+			state.pendingHeight = 0
+			state.owner?.onViewStatus(ViewStatus.ERROR, clientId, -1)
 			return
 		}
 		// Safe to call from the service main thread: the mapping is mutex-protected.
 		val windowId = GodotLib.getBoundViewWindowId(clientId)
-		if (windowId >= 0) {
-			state.windowId = windowId
-			godot.runOnRenderThread {
-				val ok = GodotLib.attachSurface(surface, windowId, width, height)
-				Log.i(TAG, "attachSurface clientId=$clientId windowId=$windowId ok=$ok")
-				handler.post {
-					listener.onViewStatus(if (ok) ViewStatus.ATTACHED else ViewStatus.ERROR, clientId, windowId)
+		if (windowId < 0) {
+			// The Godot project has not created/bound its Window for this client id yet.
+			// Keep the surface pending and check again shortly.
+			if (!state.pendingLogged) {
+				state.pendingLogged = true
+				Log.i(TAG, "View surface pending for clientId=$clientId; waiting for Window.bind_to_client")
+			}
+			schedulePendingViewFlush()
+			return
+		}
+		val width = state.pendingWidth
+		val height = state.pendingHeight
+		val generation = state.attachGeneration
+		state.pendingAttach = false
+		state.windowId = windowId
+		Log.i(TAG, "Flushing pending surface clientId=$clientId windowId=$windowId size=${width}x$height")
+		godot.runOnRenderThread {
+			val ok = GodotLib.attachSurface(surface, windowId, width, height)
+			Log.i(TAG, "attachSurface clientId=$clientId windowId=$windowId ok=$ok")
+			handler.post {
+				if (views[clientId] !== state || state.attachGeneration != generation || state.windowId != windowId) {
+					// A newer attach/detach or client death superseded this attach attempt.
+					return@post
+				}
+				if (ok) {
+					state.owner?.onViewStatus(ViewStatus.ATTACHED, clientId, windowId)
+				} else {
+					state.windowId = -1
+					state.owner?.onViewStatus(ViewStatus.ERROR, clientId, windowId)
 				}
 			}
-			return
 		}
-		if (attempt >= 50) {
-			Log.e(TAG, "View window was never bound for clientId=$clientId (is the project calling Window.bind_to_client?)")
-			listener.onViewStatus(ViewStatus.NOT_BOUND, clientId, -1)
-			return
-		}
-		handler.postDelayed({ attachWhenBound(listener, clientId, width, height, attempt + 1) }, 100)
 	}
 
 	private fun resizeViewSurface(listener: RemoteListener, clientId: Int, width: Int, height: Int) {
 		val state = views[clientId]
-		if (state == null || state.windowId < 0) {
+		if (state == null) {
+			Log.w(TAG, "resizeViewSurface: unknown clientId=$clientId")
+			return
+		}
+		if (state.pendingAttach) {
+			state.pendingWidth = width
+			state.pendingHeight = height
+			Log.i(TAG, "resizeViewSurface: updating pending size clientId=$clientId size=${width}x$height")
+			flushPendingViewAttach(clientId)
+			return
+		}
+		if (state.windowId < 0) {
 			Log.w(TAG, "resizeViewSurface: view not attached yet (clientId=$clientId)")
 			return
 		}
@@ -768,8 +885,14 @@ open class GodotService : Service() {
 	private fun detachViewSurface(listener: RemoteListener, clientId: Int) {
 		val state = views[clientId]
 		val windowId = state?.windowId ?: -1
-		state?.windowId = -1
-		state?.surface = null
+		if (state != null) {
+			state.pendingAttach = false
+			state.pendingWidth = 0
+			state.pendingHeight = 0
+			state.attachGeneration += 1
+			state.windowId = -1
+			state.surface = null
+		}
 		if (windowId >= 0) {
 			godot.runOnRenderThread { GodotLib.detachSurface(windowId) }
 		}

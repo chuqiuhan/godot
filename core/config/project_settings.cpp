@@ -1796,6 +1796,8 @@ ProjectSettings::ProjectSettings() {
 	// Idle FPS applies when no window can draw.
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "hmi_packager/mode", PROPERTY_HINT_ENUM, "Render Service,Engine AAR,Normal"), 0);
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "hmi_packager/render_service_idle_fps", PROPERTY_HINT_RANGE, "1,60,1"), 15);
+	// Maximum number of client -> engine protobuf messages kept while the engine is not polling.
+	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "hmi_packager/binder_queue_limit", PROPERTY_HINT_RANGE, "1,100000,1"), 1000);
 	GLOBAL_DEF_BASIC("hmi_packager/build_client_sdk", true);
 	GLOBAL_DEF_BASIC("hmi_packager/build_client", true);
 	// Render-service builds copy this project Kotlin/Java source file or directory over the generated Android app source.
